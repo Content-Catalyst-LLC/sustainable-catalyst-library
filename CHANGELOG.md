@@ -1,3 +1,11 @@
+## 7.0.1 — production parity + SC-SEO-STAB-01 (maintenance)
+
+- `main` now equals the deployed WordPress plugin: brings in production-only changes from SC-HOME-PUB-GRAPH-02, PUB-RELEASE-01/02, the published-spotlight safeguard, LIB-1 registry corrections and SC-FOUNDATIONS documentation fixes (see `docs/releases/SC-SEO-STAB-01.md`).
+- Fixes the Field Spotlight "Undefined array key" warnings at the source (partial saved records are schema-completed).
+- Adds a bulk flat-link resolver used by the Publications directory, public spotlight model and Research Graph decorator (Publications page 1,759 → 72 queries warm, 3,289 → 272 cold; output unchanged).
+- Adds `release/production-baseline.sha256`, `tools/production-drift-gate.sh`, `tests/test_production_parity.py` and `tests/fixture_stab01_field_spotlights.php`.
+- No schema, option, content or API change. Plugin version stays 7.0.1.
+
 ## 7.0.1 — Equation detection repair (maintenance)
 
 - Fixes issue #9: the indexer's equation pattern had an unescaped `[` (`'/(\\\(|\\\[|…)/i'`), so `preg_match()` failed to compile, logged a warning on every indexed save, and recorded `equations: false` for every record.
