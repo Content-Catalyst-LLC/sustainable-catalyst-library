@@ -259,12 +259,30 @@ final class SC_Library_Publications_Research_Graph {
     }
 
     public static function graph_url_for_article_url( string $url ): string {
-        $post_id = url_to_postid( $url );
+        $post_id = class_exists( 'SC_Library_Field_Spotlights' ) && method_exists( 'SC_Library_Field_Spotlights', 'url_to_post_id' )
+            ? SC_Library_Field_Spotlights::url_to_post_id( $url ) : url_to_postid( $url );
         return $post_id ? self::graph_url_for_post( $post_id ) : '';
     }
 
     public function decorate_field_spotlight_model( $fields, $settings ) {
         if ( ! is_array( $fields ) ) { return $fields; }
+        // SC-SEO-STAB-01: resolve and load all decorated publications in bulk before per-link graph checks.
+        if ( class_exists( 'SC_Library_Field_Spotlights' ) && method_exists( 'SC_Library_Field_Spotlights', 'prime_url_ids' ) ) {
+            $urls = array();
+            foreach ( $fields as $field ) {
+                foreach ( (array) ( is_array( $field ) ? ( $field['panels'] ?? array() ) : array() ) as $panel ) {
+                    if ( ! is_array( $panel ) ) { continue; }
+                    if ( ! empty( $panel['hero']['url'] ) ) { $urls[] = (string) $panel['hero']['url']; }
+                    foreach ( (array) ( $panel['articles'] ?? array() ) as $article ) {
+                        if ( is_array( $article ) && ! empty( $article['url'] ) ) { $urls[] = (string) $article['url']; }
+                    }
+                }
+            }
+            SC_Library_Field_Spotlights::prime_url_ids( $urls );
+            $ids = array();
+            foreach ( $urls as $url ) { $ids[] = (int) SC_Library_Field_Spotlights::primed_url_id( $url ); }
+            SC_Library_Field_Spotlights::prime_source_posts( $ids );
+        }
         foreach ( $fields as &$field ) {
             if ( ! is_array( $field ) || ! is_array( $field['panels'] ?? null ) ) { continue; }
             foreach ( $field['panels'] as &$panel ) {

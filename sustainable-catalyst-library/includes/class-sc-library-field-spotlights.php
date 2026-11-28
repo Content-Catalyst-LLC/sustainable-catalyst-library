@@ -31,7 +31,103 @@ final class SC_Library_Field_Spotlights {
     public const MAX_SLOT_COUNT = 8;
     public const SHORTCODE_STACK = 'sc_field_spotlights';
     public const SHORTCODE_SINGLE = 'sc_field_spotlight';
-    public const PUBLIC_CACHE_KEY = 'sc_library_field_spotlights_public_v4313';
+    public const PUBLIC_CACHE_KEY = 'sc_library_field_spotlights_public_sec036';
+
+    /** @var array<string,int> SC-SEO-STAB-01 request-scoped URL -> post ID results from prime_url_ids(). */
+    private static array $url_ids = array();
+
+    /**
+     * SC-SEO-STAB-01: resolve many flat "/slug/" links with one query instead of url_to_postid() per link.
+     * A URL is answered here only when core's flat page/post rewrite pair routes it and exactly one
+     * record those routes can reach (post, page or attachment, as in get_page_by_path()) owns the slug,
+     * and it is a published top-level post or page that is not the front or posts page. Every other URL (and every URL when the permalink setup differs) is left for
+     * url_to_postid(). Callers keep their existing visibility and permalink checks.
+     *
+     * @param string[] $urls
+     */
+    public static function prime_url_ids( array $urls ): void {
+        global $wpdb, $wp_rewrite, $wp;
+        $home = home_url( '/' );
+        $slugs = array();
+        foreach ( $urls as $url ) {
+            $url = (string) $url;
+            if ( '' === $url || isset( self::$url_ids[ $url ] ) || 0 !== strpos( $url, $home ) ) { continue; }
+            $slug = substr( $url, strlen( $home ) );
+            if ( preg_match( '/^[a-z0-9][a-z0-9-]*\/$/D', $slug ) ) { $slugs[ rtrim( $slug, '/' ) ][] = $url; }
+        }
+        if ( ! $slugs || ! $wp_rewrite->use_verbose_page_rules || '/%postname%/' !== get_option( 'permalink_structure' )
+            || '/' !== wp_parse_url( $home, PHP_URL_PATH ) || has_filter( 'url_to_postid' )
+            || ! $wp instanceof WP || array_diff( array( 'pagename', 'name', 'page' ), $wp->public_query_vars ) ) {
+            return;
+        }
+        foreach ( get_post_types( array(), 'objects' ) as $type ) {
+            if ( in_array( $type->query_var, array( 'name', 'pagename', 'page' ), true ) ) { return; }
+        }
+        $rules = $wp_rewrite->wp_rewrite_rules();
+        if ( ! is_array( $rules ) ) { return; }
+        $expected = array(
+            '(.?.+?)(?:/([0-9]+))?/?$' => 'index.php?pagename=$matches[1]&page=$matches[2]',
+            '([^/]+)(?:/([0-9]+))?/?$' => 'index.php?name=$matches[1]&page=$matches[2]',
+        );
+        foreach ( array_keys( $slugs ) as $slug ) {
+            $matches = array();
+            foreach ( $rules as $pattern => $query ) {
+                if ( preg_match( '#^' . $pattern . '#', $slug . '/' ) ) {
+                    $matches[ $pattern ] = $query;
+                    if ( 2 === count( $matches ) ) { break; }
+                }
+            }
+            if ( $matches !== $expected ) { unset( $slugs[ $slug ] ); }
+        }
+        $special = array( (int) get_option( 'page_on_front' ), (int) get_option( 'page_for_posts' ) );
+        foreach ( array_chunk( $slugs, 200, true ) as $batch ) {
+            $placeholders = implode( ', ', array_fill( 0, count( $batch ), '%s' ) );
+            $rows = $wpdb->get_results( $wpdb->prepare(
+                "SELECT ID, post_name, post_type, post_status, post_parent FROM {$wpdb->posts} WHERE post_name IN ({$placeholders}) AND post_type IN ('post','page','attachment')",
+                array_map( 'strval', array_keys( $batch ) )
+            ) );
+            if ( $wpdb->last_error || ! is_array( $rows ) ) { continue; }
+            $by_slug = array();
+            foreach ( $rows as $row ) {
+                // A page or attachment with a parent can never match a one-segment path in
+                // get_page_by_path() (e.g. an image attached to the article under the same slug).
+                if ( 'post' !== $row->post_type && 0 !== (int) $row->post_parent ) { continue; }
+                $by_slug[ strtolower( (string) $row->post_name ) ][] = $row;
+            }
+            foreach ( $batch as $slug => $originals ) {
+                $candidates = $by_slug[ strtolower( (string) $slug ) ] ?? array();
+                $id = null;
+                if ( ! $candidates ) {
+                    $id = 0;
+                } elseif ( 1 === count( $candidates ) && in_array( $candidates[0]->post_type, array( 'post', 'page' ), true )
+                    && 'publish' === $candidates[0]->post_status && 0 === (int) $candidates[0]->post_parent
+                    && ! in_array( (int) $candidates[0]->ID, $special, true ) ) {
+                    $id = (int) $candidates[0]->ID;
+                }
+                if ( null !== $id ) { foreach ( $originals as $original ) { self::$url_ids[ $original ] = $id; } }
+            }
+        }
+    }
+
+    /** A primed result, or null when the URL must go through url_to_postid(). */
+    public static function primed_url_id( string $url ): ?int {
+        return self::$url_ids[ $url ] ?? null;
+    }
+
+    public static function url_to_post_id( string $url ): int {
+        return self::$url_ids[ $url ] ?? absint( url_to_postid( $url ) );
+    }
+
+    /** SC-SEO-STAB-01: load posts, their meta/terms and featured-image attachments in bulk. @param int[] $ids */
+    public static function prime_source_posts( array $ids ): void {
+        $ids = array_values( array_unique( array_filter( array_map( 'absint', $ids ) ) ) );
+        if ( ! $ids ) { return; }
+        _prime_post_caches( $ids, true, true );
+        $thumbs = array();
+        foreach ( $ids as $id ) { $thumbs[] = absint( get_post_meta( $id, '_thumbnail_id', true ) ); }
+        $thumbs = array_values( array_unique( array_filter( $thumbs ) ) );
+        if ( $thumbs ) { _prime_post_caches( $thumbs, false, true ); }
+    }
 
     public function register_hooks(): void {
         add_action( 'admin_menu', array( $this, 'admin_menu' ), 41 );
@@ -358,7 +454,7 @@ final class SC_Library_Field_Spotlights {
             if ( $source instanceof WP_Post ) { return $source_id; }
         }
         if ( ! $url ) { return 0; }
-        $resolved = absint( url_to_postid( $url ) );
+        $resolved = self::url_to_post_id( $url );
         if ( $resolved > 0 ) { return $resolved; }
         $path = trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' );
         if ( ! $path ) { return 0; }
@@ -392,10 +488,12 @@ final class SC_Library_Field_Spotlights {
 
         foreach ( $field_defs as $field_slug => $definition ) {
             $saved_field = is_array( $settings['fields'][ $field_slug ] ?? null ) ? $settings['fields'][ $field_slug ] : array();
+            // SC-SEO-STAB-01: saved field records are partial (order/visibility only); complete the schema.
+            $saved_field = array_merge( array( 'title' => '', 'description' => '' ), $saved_field );
             $fields[ $field_slug ] = array(
                 'key' => $field_slug,
-                'title' => (string) ( ($saved_field['title'] ?? '') ?: $definition['title'] ?? $field_slug ),
-                'description' => (string) ( ($saved_field['description'] ?? '') ?: $definition['description'] ?? '' ),
+                'title' => (string) ( $saved_field['title'] ?: $definition['title'] ?? $field_slug ),
+                'description' => (string) ( $saved_field['description'] ?: $definition['description'] ?? '' ),
                 'browse_url' => (string) ( $definition['browse_url'] ?? '' ),
                 'order' => absint( $saved_field['order'] ?? $definition['order'] ?? 99 ),
                 'visible' => array_key_exists( 'visible', $saved_field ) ? ! empty( $saved_field['visible'] ) : true,
@@ -408,6 +506,9 @@ final class SC_Library_Field_Spotlights {
             $field_slug = (string) $canonical['field_slug'];
             if ( ! isset( $fields[ $field_slug ] ) ) { continue; }
             $saved_panel = is_array( $settings['panels'][ $panel_key ] ?? null ) ? $settings['panels'][ $panel_key ] : array();
+            // SC-SEO-STAB-01: panel records merge two stores (settings + content store) and either may hold
+            // only some keys; complete the schema so every optional editorial field has a defined default.
+            $saved_panel = array_merge( array( 'title' => '', 'hero_title' => '', 'hero_description' => '', 'hero_cta' => '' ), $saved_panel );
             $slot_count = max( self::MIN_SLOT_COUNT, min( self::MAX_SLOT_COUNT, absint( $saved_panel['slot_count'] ?? $settings['general']['slot_count'] ?? self::DEFAULT_SLOT_COUNT ) ) );
             $slots = is_array( $saved_panel['articles'] ?? null ) ? array_slice( $saved_panel['articles'], 0, $slot_count ) : array();
             while ( count( $slots ) < $slot_count ) {
@@ -420,7 +521,7 @@ final class SC_Library_Field_Spotlights {
             $readiness = 0 === $configured_count ? 'empty' : ( $configured_count >= $slot_count ? 'ready' : 'partial' );
             $fields[ $field_slug ]['panels'][] = array(
                 'key' => $panel_key,
-                'title' => (string) ( ($saved_panel['title'] ?? '') ?: $canonical['title'] ),
+                'title' => (string) ( $saved_panel['title'] ?: $canonical['title'] ),
                 'canonical_title' => (string) $canonical['title'],
                 'canonical_url' => (string) $canonical['canonical_url'],
                 'source_group' => (string) $canonical['source_group'],
@@ -430,9 +531,9 @@ final class SC_Library_Field_Spotlights {
                 'hero' => array(
                     'role' => 'article_map',
                     'canonical_url' => (string) $canonical['canonical_url'],
-                    'title' => (string) ( ($saved_panel['hero_title'] ?? '') ?: $canonical['title'] ),
+                    'title' => (string) ( $saved_panel['hero_title'] ?: $canonical['title'] ),
                     'description' => (string) ( $saved_panel['hero_description'] ?? '' ),
-                    'cta' => (string) ( ($saved_panel['hero_cta'] ?? '') ?: $settings['general']['hero_cta'] ),
+                    'cta' => (string) ( $saved_panel['hero_cta'] ?: $settings['general']['hero_cta'] ),
                 ),
                 'slot_count' => $slot_count,
                 'configured_article_count' => $configured_count,
@@ -509,6 +610,7 @@ final class SC_Library_Field_Spotlights {
         $cached = get_transient( self::PUBLIC_CACHE_KEY );
         if ( is_array( $cached ) ) { return $cached; }
         $fields = $this->model();
+        $this->prime_public_sources( $fields );
         foreach ( $fields as &$field ) {
             $field['panels'] = array_values( array_filter( $field['panels'], static fn( $panel ) => ! empty( $panel['visible'] ) ) );
             foreach ( $field['panels'] as &$panel ) {
@@ -532,13 +634,39 @@ final class SC_Library_Field_Spotlights {
         return $fields;
     }
 
+    /** SC-SEO-STAB-01: resolve hero/article URLs and load their records before per-panel enrichment. */
+    private function prime_public_sources( array $fields ): void {
+        $urls = array();
+        $ids = array();
+        foreach ( $fields as $field ) {
+            foreach ( (array) ( $field['panels'] ?? array() ) as $panel ) {
+                if ( empty( $panel['visible'] ) ) { continue; }
+                $hero_url = (string) ( $panel['hero']['canonical_url'] ?? '' );
+                if ( $hero_url ) { $urls[] = 0 !== strpos( $hero_url, 'http' ) ? home_url( $hero_url ) : $hero_url; }
+                foreach ( array_slice( (array) ( $panel['articles'] ?? array() ), 0, absint( $panel['slot_count'] ?? 0 ) ) as $article ) {
+                    if ( ! empty( $article['source_id'] ) ) { $ids[] = absint( $article['source_id'] ); }
+                    $url = esc_url_raw( (string) ( $article['url'] ?? '' ) );
+                    if ( $url ) { $urls[] = $url; }
+                }
+            }
+        }
+        self::prime_url_ids( $urls );
+        foreach ( $urls as $url ) { $ids[] = (int) self::primed_url_id( $url ); }
+        self::prime_source_posts( $ids );
+    }
+
+    private function is_public_spotlight_source( WP_Post $post ): bool {
+        return 'publish' === $post->post_status && '' === (string) $post->post_password
+            && is_post_publicly_viewable( $post );
+    }
+
     /** @param array<string,mixed> $hero @return array<string,mixed> */
     private function enrich_hero( array $hero ): array {
         $url = (string) ( $hero['canonical_url'] ?? '' );
         $absolute = $url && 0 !== strpos( $url, 'http' ) ? home_url( $url ) : $url;
-        $post_id = $absolute ? absint( url_to_postid( $absolute ) ) : 0;
+        $post_id = $absolute ? self::url_to_post_id( $absolute ) : 0;
         $post = $post_id ? get_post( $post_id ) : null;
-        if ( $post instanceof WP_Post && 'publish' === $post->post_status ) {
+        if ( $post instanceof WP_Post && $this->is_public_spotlight_source( $post ) ) {
             if ( empty( $hero['description'] ) ) { $hero['description'] = $this->source_summary( $post, 42 ); }
             $hero['thumbnail'] = $this->resolve_source_thumbnail( $post );
             $hero['metadata'] = $this->source_metadata( $post );
@@ -557,10 +685,10 @@ final class SC_Library_Field_Spotlights {
         $source_id = $this->resolve_article_source_id( $source_id, $url );
         $post = $source_id ? get_post( $source_id ) : null;
         if ( $post instanceof WP_Post ) {
-            if ( 'publish' !== $post->post_status || post_password_required( $post ) ) { return null; }
+            if ( ! $this->is_public_spotlight_source( $post ) ) { return null; }
             return array(
                 'source_id' => $post->ID,
-                'title' => sanitize_text_field( (string) ( ($article['title'] ?? '') ?: get_the_title( $post ) ) ),
+                'title' => sanitize_text_field( (string) ( $article['title'] ?: get_the_title( $post ) ) ),
                 'url' => esc_url_raw( $url ?: get_permalink( $post ) ),
                 'summary' => $this->source_summary( $post, 25 ),
                 'metadata' => $this->source_metadata( $post ),
@@ -570,7 +698,7 @@ final class SC_Library_Field_Spotlights {
         if ( ! $url ) { return null; }
         return array(
             'source_id' => 0,
-            'title' => sanitize_text_field( (string) ( ($article['title'] ?? '') ?: __( 'Selected article', 'sustainable-catalyst-library' ) ) ),
+            'title' => sanitize_text_field( (string) ( $article['title'] ?: __( 'Selected article', 'sustainable-catalyst-library' ) ) ),
             'url' => $url,
             'summary' => '',
             'metadata' => __( 'Knowledge Library', 'sustainable-catalyst-library' ),
@@ -629,8 +757,10 @@ final class SC_Library_Field_Spotlights {
         if ( $type ) { $parts[] = $type->labels->singular_name; }
         foreach ( array( 'sc_document_family', 'sc_document_type', 'category' ) as $taxonomy ) {
             if ( ! taxonomy_exists( $taxonomy ) || ! is_object_in_taxonomy( $post->post_type, $taxonomy ) ) { continue; }
-            $terms = wp_get_post_terms( $post->ID, $taxonomy, array( 'fields' => 'names' ) );
-            if ( ! is_wp_error( $terms ) && $terms ) { $parts[] = (string) $terms[0]; break; }
+            // SC-SEO-STAB-01: the object term cache (primed in bulk, ordered by name like
+            // wp_get_post_terms()) replaces one query per article.
+            $terms = get_the_terms( $post, $taxonomy );
+            if ( is_array( $terms ) && $terms ) { $parts[] = (string) $terms[0]->name; break; }
         }
         return implode( ' · ', array_values( array_unique( array_filter( $parts ) ) ) );
     }
@@ -693,7 +823,10 @@ final class SC_Library_Field_Spotlights {
             $fields = array( $only_field => $fields[ $only_field ] );
         }
         if ( ! $fields ) { return ''; }
-        wp_enqueue_style( 'sc-library-field-spotlights', SC_LIBRARY_URL . 'assets/css/sc-library-field-spotlights.css', array(), self::VERSION );
+        // Canonical Publications page-specific CSS cache-bust.
+        $publication_style_version = ! $only_field && $this->is_canonical_publications_page()
+            ? self::VERSION . '-pub-interest-02' : self::VERSION;
+        wp_enqueue_style( 'sc-library-field-spotlights', SC_LIBRARY_URL . 'assets/css/sc-library-field-spotlights.css', array(), $publication_style_version );
         wp_enqueue_script( 'sc-library-field-spotlights', SC_LIBRARY_URL . 'assets/js/sc-library-field-spotlights.js', array(), self::VERSION, true );
         $settings = $this->settings();
         $labels = $settings['general'];
@@ -703,13 +836,6 @@ final class SC_Library_Field_Spotlights {
         $stack_mode = ! $only_field && count( $fields ) > 1;
         ob_start();
         if ( $stack_mode ) {
-            $publications_directory = array();
-            if ( $this->is_canonical_publications_page() ) {
-                require_once SC_LIBRARY_DIR . 'includes/class-sc-library-publications-directory.php';
-                if ( SC_Library_Publications_Directory::enabled() ) {
-                    $publications_directory = ( new SC_Library_Publications_Directory() )->groups( $fields );
-                }
-            }
             include SC_LIBRARY_DIR . 'templates/field-spotlights.php';
         } else {
             include SC_LIBRARY_DIR . 'templates/field-spotlight-single.php';
