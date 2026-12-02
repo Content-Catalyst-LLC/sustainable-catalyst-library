@@ -67,6 +67,35 @@ Articles: a small inline recorder that adds the post id to local history, only i
 | Console | no errors |
 | Tests | JS core 11/11 (`node --test tests/js/sc-discovery-personal.test.js`); PHP manifest revalidation fixture 12/12; R1 suites, fix09, stab01, parity, 7.0 validation pass |
 
+### Catalogue, field navigation and knowledge graph unaffected (R1 and R2 both on)
+
+Byte-identical to the baseline plugin:
+- `/category/natural-science/` and `/category/natural-science/chemistry/` (field and series archives)
+- `/knowledge-libraries/`
+- `wp-sitemap.xml`
+- `sc-library/v1/publications-research-graph/{id}` and `?q=` (real data)
+- `sustainable-catalyst/v1/library/graph`, `/schema` and `/diagnostics` (the local graph is empty, as production's nearly is, so this shows the routes are untouched rather than exercising graph content)
+- `sc-library/v1/home-publication-landscape/{graph,regions}`
+- `sc-library/v1/knowledge-graph-evidence/catalog`
+
+On `/publications/` the only additions are the hidden section and its two assets. The field index, the "Browse all fields and Article Maps" directory, the field spotlights and every existing link are unchanged.
+
+### Anonymous visitors
+
+A visitor who never opts in, and every crawler, sees the full public Publications page:
+- With JavaScript, the opt-in card appears and there is no network request.
+- Without JavaScript, the section stays hidden.
+
+### Screenshots (local stack, public data)
+
+Desktop, opted in, after choosing an interest and reading two publications:
+
+![R2 personal discovery, desktop](sc-discovery-01/r2-desktop.jpg)
+
+Mobile, 375 px:
+
+![R2 personal discovery, mobile 375 px](sc-discovery-01/r2-mobile-375.jpg)
+
 ## Release (requires explicit authorization; after R1 is accepted)
 
 1. R1 is live and accepted. Deploy this plugin tree; the flag stays undefined, so output is byte-identical.
