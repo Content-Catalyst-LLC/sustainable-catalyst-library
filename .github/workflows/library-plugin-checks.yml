@@ -11,6 +11,7 @@ on:
       - 'tests/js/**'
       - 'tests/data/sc-discovery-*'
       - 'library-backend/app/publication_recommendations.py'
+      - 'library-backend/app/research_hub_source.py'
       - 'tests/test_production_parity.py'
       - 'tools/production-drift-gate.sh'
       - 'release/production-baseline.sha256'
@@ -28,6 +29,7 @@ on:
       - 'tests/js/**'
       - 'tests/data/sc-discovery-*'
       - 'library-backend/app/publication_recommendations.py'
+      - 'library-backend/app/research_hub_source.py'
       - 'release/production-baseline.sha256'
 
 permissions:
@@ -72,6 +74,10 @@ jobs:
         run: |
           php -d display_errors=stderr tests/fixture_sc_discovery_personal_discovery.php
           node --test tests/js/sc-discovery-personal.test.js
+      - name: SC-DISCOVERY-01 R3 research resources (foundation documents, Research Hub adapter; synthetic fixtures)
+        run: |
+          php -d display_errors=stderr tests/fixture_sc_discovery_r3_resources.php
+          python -m pytest -q tests/test_sc_discovery_r3_resource_types.py
       - name: Production parity (plugin tree == release/production-baseline.sha256) and drift gate
         run: python -m pytest -q tests/test_production_parity.py
       - name: Library 7.0 release validation

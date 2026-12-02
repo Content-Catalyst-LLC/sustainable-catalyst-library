@@ -63,6 +63,7 @@ class BlockParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.stack, self.items, self.aside, self.h2_id, self.ul = [], [], {}, None, 0
+        self.h3_id, self.resource_ul_label, self._in_resources = None, None, False  # R3 resource list
         self._cur = None
         self._cls = []
 
@@ -74,10 +75,18 @@ class BlockParser(HTMLParser):
             self.aside = a
         elif tag == "h2":
             self.h2_id = a.get("id")
+        elif tag == "h3":
+            self.h3_id = a.get("id")
         elif tag == "ul":
             self.ul += 1
+            self._in_resources = "--resources" in cls
+            if self._in_resources:
+                self.resource_ul_label = a.get("aria-labelledby")
         elif tag == "li":
-            self._cur = {"href": None, "title": "", "meta": "", "why": ""}
+            kind = "publication"
+            if self._in_resources:
+                kind = cls.split("__item--")[-1] if "__item--" in cls else "unknown"
+            self._cur = {"href": None, "title": "", "meta": "", "why": "", "kind": kind}
             self.items.append(self._cur)
         elif tag == "a" and self._cur is not None:
             self._cur["href"] = a.get("href")
@@ -111,6 +120,13 @@ def main() -> int:
     ap.add_argument("--out")
     args = ap.parse_args()
 
+    foundations = {}
+    for line in wp("post", "list", "--post_type=sc_foundation_doc", "--post_status=publish", "--fields=ID,post_name,post_password",
+                   "--format=json", "--posts_per_page=-1").splitlines():
+        if line.startswith("["):
+            for row in json.loads(line):
+                foundations["foundation-documents/" + row["post_name"]] = row
+    resource_counts: dict = {}
     published = {}
     for line in wp("post", "list", "--post_type=post", "--post_status=publish", "--fields=ID,post_name,post_password",
                    "--format=json", "--posts_per_page=-1").splitlines():
@@ -156,8 +172,15 @@ def main() -> int:
         sizes.append(len(block.group(0)) + (len(style.group(0)) if style else 0))
         p = BlockParser()
         p.feed(block.group(0))
-        item_counts.append(len(p.items))
-        if not (p.aside.get("aria-labelledby") and p.aside.get("aria-labelledby") == p.h2_id and p.ul == 1 and 3 <= len(p.items) <= 6):
+        pubs = [i for i in p.items if i["kind"] == "publication"]
+        res = [i for i in p.items if i["kind"] != "publication"]
+        for i in res:
+            resource_counts[i["kind"]] = resource_counts.get(i["kind"], 0) + 1
+        item_counts.append(len(pubs))
+        ok_res = not res or (p.ul == 2 and p.h3_id and p.resource_ul_label == p.h3_id and len(res) <= 3
+                             and all(i["kind"] in ("foundation", "research_article") for i in res))
+        if not (p.aside.get("aria-labelledby") and p.aside.get("aria-labelledby") == p.h2_id and p.ul == 1 + bool(res)
+                and 3 <= len(pubs) <= 6 and ok_res):
             failures.append({"page": path, "error": "markup structure", "items": len(p.items)})
         hrefs = []
         for item in p.items:
@@ -169,8 +192,11 @@ def main() -> int:
             if target_slug == slug or href in hrefs:
                 failures.append({"page": path, "error": "self or duplicate link", "item": href})
             hrefs.append(href)
-            if target_slug not in published or published[target_slug]["post_password"]:
-                failures.append({"page": path, "error": "link target not a published unprotected post", "item": href})
+            pool = foundations if item["kind"] == "foundation" else published
+            if item["kind"] == "research_article":
+                pass  # Hub destinations are validated against the Hub listing (fixture + SEO probe), not WordPress posts
+            elif target_slug not in pool or pool[target_slug]["post_password"]:
+                failures.append({"page": path, "error": f"link target not a published unprotected {item['kind']}", "item": href})
             if href not in link_cache:
                 link_cache[href] = fetch(FEATURE, target)[0]
             if link_cache[href] != 200:
@@ -192,6 +218,7 @@ def main() -> int:
         "items_per_block": {"min": min(item_counts or [0]), "mean": round(statistics.mean(item_counts or [0]), 2), "max": max(item_counts or [0])},
         "outside_pages_checked": len(outside_slugs),
         "distinct_links_checked": len(link_cache),
+        "resource_items": resource_counts,  # R3: research resources shown after the publications
         "block_bytes": {"max": max(sizes or [0]), "mean": round(statistics.mean(sizes or [0]))},
         "query_delta": {"max": max(dq or [0]), "mean_trial_pages": round(statistics.mean(dq_block or [0]), 2), "max_trial_pages": max(dq_block or [0])},
         "time_delta_s": {"mean": round(statistics.mean(dt or [0]), 4), "p95": round(sorted(dt)[int(len(dt) * .95)] if dt else 0, 4)},

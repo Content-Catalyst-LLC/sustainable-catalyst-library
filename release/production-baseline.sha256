@@ -604,7 +604,7 @@ b176c0860ba98d2b9230665718883e15232dde82157bad107a4ecefd4e12f40e  ./includes/cla
 01df7cc01ee9a43e3e0b3632a3d77222b81648c9cb0b8dac9cbc90ed3eb366ab  ./includes/class-sc-library-public-interface-assets.php
 91c78f6eb1699fce8dfe64434b3683867d1bcc0a70e5bdbb2df41beed6a125a2  ./includes/class-sc-library-public-library-network.php
 f144a61662986d17cbb361be1f0c4cfc4a028909dbf86432c2e8b92b8ada2e23  ./includes/class-sc-library-public-routing-bridge.php
-eece6f9f3ab80a50fd620293b083f500f997f9b5f253bc44dab44fd740560fae  ./includes/class-sc-library-publication-recommendations.php
+5615ec6f0b784d9b896cdae08f884d48cae2cbff5ac590727dbb9fdf650db875  ./includes/class-sc-library-publication-recommendations.php
 e910c4871d9ef6c595e84b75688da97d1768f9ec0243fff572c669715b2cf2c3  ./includes/class-sc-library-publication-visualizations.php
 e1f3be5f9bca4265a487dd8e79f23874360f1e405034a4f24dbb03b2861c8b08  ./includes/class-sc-library-publications-directory.php
 0d2f6bdb06e55d36a95ee7576aff756cc57ab13615c08cc14888595fff6843f0  ./includes/class-sc-library-publications-research-graph.php

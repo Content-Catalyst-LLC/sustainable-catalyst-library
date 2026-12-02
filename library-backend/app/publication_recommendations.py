@@ -224,6 +224,7 @@ class Publication:
     kind: str = "publication"
     slug: str = ""  # research_article: the Hub's public slug
     area: str = ""  # research_article: the Hub research area title
+    version: str = ""  # research_article: the Hub's public version (WordPress compares it to its live listing)
 
 
 @dataclass
@@ -327,6 +328,7 @@ def build_index(rows: Iterable[dict[str, Any]], fingerprint: str = "",
             kind=kind,
             slug=research_slug(record_id) or "",
             area=clean_text(metadata.get("research_area_title")) if kind == "research_article" else "",
+            version=clean_text(metadata.get("research_version")) if kind == "research_article" else "",
         )
         prose = [title] * 3 + [
             clean_text(row.get("abstract")),
@@ -596,7 +598,7 @@ def related(index: RecommendationIndex, record_id: str, limit: int = DEFAULT_LIM
         if other.kind != "publication":  # additive fields; publication results keep their R1 shape
             extra = {"resource_type": other.kind, "resource_label": RESOURCE_TYPES[other.kind].label}
             if other.kind == "research_article":
-                extra |= {"research_slug": other.slug, "research_area": other.area}
+                extra |= {"research_slug": other.slug, "research_area": other.area, "research_version": other.version}
         results.append({
             "rank": rank,
             "record_id": other.record_id,
