@@ -1,0 +1,79 @@
+# SC-DISCOVERY-01 local development stack (Mac, Docker Desktop). Loopback ports only.
+# Data comes from PUBLIC WordPress REST endpoints (see seed/). No production database,
+# no production credentials: the backend key is generated locally by ./dev.sh.
+name: sc-discovery-local
+x-wp-config-extra: &wp-config-extra |
+  define('WP_ENVIRONMENT_TYPE', 'local');
+  define('SC_LIBRARY_RELATED_PUBLICATIONS', getenv('SC_RELATED') === '1');
+  define('SC_LIBRARY_RELATED_PUBLICATIONS_FIELDS', getenv('SC_RELATED_FIELDS') ?: '');
+  define('DISABLE_WP_CRON', getenv('SC_DISABLE_WP_CRON') === '1');
+services:
+  library-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: sc_library
+      POSTGRES_USER: sc_library
+      POSTGRES_PASSWORD: local-only-not-a-secret
+    ports: ["127.0.0.1:55494:5432"]
+    volumes: [library-db:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "sc_library"], interval: 5s, retries: 20}
+
+  library-backend:
+    build: ../../library-backend
+    env_file: [.env.local]
+    environment:
+      DATABASE_URL: postgresql://sc_library:local-only-not-a-secret@library-db:5432/sc_library
+      SC_LIBRARY_ENVIRONMENT: development
+      SC_LIBRARY_ALLOWED_ORIGINS: http://localhost:18480
+    ports: ["127.0.0.1:18487:8080"]
+    depends_on: {library-db: {condition: service_healthy}}
+    profiles: [container-backend]
+
+  wp-db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: local-only-not-a-secret
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--max-allowed-packet=256M"]
+    volumes: [wp-db:/var/lib/mysql]
+    healthcheck: {test: ["CMD", "healthcheck.sh", "--connect"], interval: 5s, retries: 30}
+
+  wordpress:
+    image: wordpress:6.8-php8.3-apache
+    environment:
+      WORDPRESS_DB_HOST: wp-db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: local-only-not-a-secret
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_CONFIG_EXTRA: *wp-config-extra
+    env_file: [.env.local]
+    ports: ["127.0.0.1:18480:80"]
+    volumes:
+      - wp-html:/var/www/html
+      - ../../sustainable-catalyst-library:/var/www/html/wp-content/plugins/sustainable-catalyst-library:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: {wp-db: {condition: service_healthy}}
+
+  wpcli:
+    image: wordpress:cli-php8.3
+    user: "33:33"
+    environment:
+      WORDPRESS_DB_HOST: wp-db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: local-only-not-a-secret
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_CONFIG_EXTRA: *wp-config-extra
+    env_file: [.env.local]
+    volumes:
+      - wp-html:/var/www/html
+      - ../../sustainable-catalyst-library:/var/www/html/wp-content/plugins/sustainable-catalyst-library:ro
+      - ${SC_SEED_DIR:-./seed-data}:/seed:ro
+      - ./wp:/scripts:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: {wp-db: {condition: service_healthy}}
+    profiles: [tools]
+    entrypoint: ["wp"]
+
+volumes: {library-db: {}, wp-db: {}, wp-html: {}}

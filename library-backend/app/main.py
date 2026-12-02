@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager, suppress
 import asyncio
 from datetime import datetime, timezone
 import json
+import logging
 from time import perf_counter
 from typing import Any
 
@@ -8199,6 +8200,72 @@ def record(record_id: str, include_body: bool = Query(default=True)) -> dict[str
 @app.get("/v1/records/{record_id}/related")
 def related(record_id: str, limit: int = Query(default=12, ge=1, le=50)) -> dict[str, Any]:
     return {"schema": "sc-library-related/1.0", "record_id": record_id, "results": related_records(record_id, limit)}
+
+
+# --- SC-DISCOVERY-01: explained publication recommendations (public, non-personalized) ---
+logger = logging.getLogger("sc_library.recommendations")
+_RECOMMENDATION_CACHE = "public, max-age=900, stale-while-revalidate=3600"
+
+
+def _recommendation_index():
+    from . import publication_recommendations as recommendations
+    try:
+        return recommendations, recommendations.current_index()
+    except Exception as exc:  # database unavailable: callers render nothing
+        logger.warning("recommendation index unavailable: %s", exc.__class__.__name__)
+        raise HTTPException(status_code=503, detail="recommendation index unavailable") from exc
+
+
+def recommendations_readiness_response() -> JSONResponse:
+    module, index = _recommendation_index()
+    return JSONResponse(module.readiness(index), headers={"Cache-Control": "no-store"})
+
+
+def recommendations_related_response(record_id: str, limit: int) -> JSONResponse:
+    module, index = _recommendation_index()
+    payload = module.related(index, record_id, limit)
+    status = 200 if payload["state"] != "not_eligible" else 404
+    return JSONResponse(payload, status_code=status, headers={"Cache-Control": _RECOMMENDATION_CACHE})
+
+
+def recommendations_manifest_response() -> JSONResponse:
+    from . import publication_recommendations as module
+    try:
+        payload = module.current_manifest()
+    except Exception as exc:
+        logger.warning("recommendation manifest unavailable: %s", exc.__class__.__name__)
+        raise HTTPException(status_code=503, detail="recommendation index unavailable") from exc
+    return JSONResponse(payload, headers={"Cache-Control": _RECOMMENDATION_CACHE, "ETag": '"' + payload["catalogue_fingerprint"].replace('"', "") + '"'})
+
+
+@app.get("/v1/recommendations/readiness")
+def recommendations_readiness() -> JSONResponse:
+    return recommendations_readiness_response()
+
+
+@app.get("/v1/recommendations/related/{record_id}")
+def recommendations_related(record_id: str, limit: int = Query(default=6, ge=1, le=12)) -> JSONResponse:
+    return recommendations_related_response(record_id, limit)
+
+
+@app.get("/v1/recommendations/manifest")
+def recommendations_manifest() -> JSONResponse:
+    return recommendations_manifest_response()
+
+
+@app.get("/api/library/v1/recommendations/readiness")
+def library_api_v1_recommendations_readiness() -> JSONResponse:
+    return recommendations_readiness_response()
+
+
+@app.get("/api/library/v1/recommendations/related/{record_id}")
+def library_api_v1_recommendations_related(record_id: str, limit: int = Query(default=6, ge=1, le=12)) -> JSONResponse:
+    return recommendations_related_response(record_id, limit)
+
+
+@app.get("/api/library/v1/recommendations/manifest")
+def library_api_v1_recommendations_manifest() -> JSONResponse:
+    return recommendations_manifest_response()
 
 
 @app.get("/v1/records/{record_id}/timeline")
