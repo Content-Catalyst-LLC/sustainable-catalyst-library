@@ -107,6 +107,7 @@ $interest_cards = $ordered_interest_cards;
             <a href="<?php echo esc_url( home_url( '/feature-suggestions/' ) ); ?>"><?php esc_html_e( 'Request a topic', 'sustainable-catalyst-library' ); ?> <span aria-hidden="true">&nearr;</span></a>
         </div>
     </section>
+<?php /* SC-DISCOVERY-01 R2: optional personal discovery; prints nothing unless enabled. */ do_action( 'sc_library_publications_after_interest_entry', $instance_id ); ?>
     <details class="sc-pubintent__field-directory" <?php echo $requested_field ? 'open' : ''; ?> data-sc-publications-field-disclosure>
         <summary>
             <span><?php esc_html_e( 'Browse all fields and Article Maps', 'sustainable-catalyst-library' ); ?></span>

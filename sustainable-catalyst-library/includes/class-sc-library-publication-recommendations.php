@@ -194,7 +194,7 @@ final class SC_Library_Publication_Recommendations {
 	}
 
 	/** @return array<string,string> normalized key => current display name */
-	private static function tag_map( int $post_id ): array {
+	public static function tag_map( int $post_id ): array {
 		$terms = get_the_terms( $post_id, 'post_tag' );
 		$map   = array();
 		if ( is_wp_error( $terms ) || ! $terms ) {
@@ -401,7 +401,7 @@ final class SC_Library_Publication_Recommendations {
 	// Render-time revalidation (WordPress is the publication authority)
 	// ------------------------------------------------------------------
 
-	private static function publicly_linkable( $post, int $seed_id ): bool {
+	public static function publicly_linkable( $post, int $seed_id ): bool {
 		if ( ! $post instanceof WP_Post || (int) $post->ID === $seed_id ) {
 			return false;
 		}

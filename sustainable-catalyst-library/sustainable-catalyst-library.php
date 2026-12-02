@@ -172,6 +172,7 @@ require_once SC_LIBRARY_DIR . 'includes/class-sc-library-publications.php';
 require_once SC_LIBRARY_DIR . 'includes/class-sc-library-field-spotlights.php';
 require_once SC_LIBRARY_DIR . 'includes/class-sc-library-python-backend.php';
 require_once SC_LIBRARY_DIR . 'includes/class-sc-library-publication-recommendations.php';
+require_once SC_LIBRARY_DIR . 'includes/class-sc-library-personal-discovery.php';
 require_once SC_LIBRARY_DIR . 'includes/class-sc-library-publication-visualizations.php';
 require_once SC_LIBRARY_DIR . 'includes/class-sc-library-knowledge-landscape.php';
 require_once SC_LIBRARY_DIR . 'includes/class-sc-library-retrieval-evaluation.php';
@@ -279,6 +280,7 @@ final class SC_Library_Plugin {
         $field_spotlights = new SC_Library_Field_Spotlights();
         $python_backend = new SC_Library_Python_Backend();
         $publication_recommendations = new SC_Library_Publication_Recommendations();
+        $personal_discovery = new SC_Library_Personal_Discovery();
         $publication_visualizations = new SC_Library_Publication_Visualizations();
         $knowledge_landscape = new SC_Library_Knowledge_Landscape();
         $retrieval_evaluation = new SC_Library_Retrieval_Evaluation();
