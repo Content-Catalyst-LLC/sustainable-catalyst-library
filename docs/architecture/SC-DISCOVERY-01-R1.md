@@ -117,6 +117,18 @@ The backend's own `library-backend/tests` show 42 failures, the identical set on
 
 Still to do before production: a screen-reader pass (VoiceOver) on the production theme, and SEO sign-off.
 
+### Screenshots (local stack, public data)
+
+Desktop, end of an article (Natural Science trial field):
+
+![R1 related publications, desktop](sc-discovery-01/r1-desktop.jpg)
+
+Mobile, 375 px:
+
+![R1 related publications, mobile 375 px](sc-discovery-01/r1-mobile-375.jpg)
+
+The local theme uses a fallback font; production renders in Montserrat with the same layout.
+
 ## 6. Release and rollback
 
 Release (requires explicit approval; not authorized by this branch):
