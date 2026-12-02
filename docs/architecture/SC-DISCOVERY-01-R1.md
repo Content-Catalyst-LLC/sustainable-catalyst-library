@@ -115,7 +115,7 @@ Tests: `tests/test_sc_discovery_recommendations.py` (12), `tests/fixture_sc_disc
 (22 checks), both in `library-plugin-checks.yml`. Existing suites: fix09, stab01, parity, 7.0 validation pass.
 The backend's own `library-backend/tests` show 42 failures, the identical set on the base branch (pre-existing).
 
-Still to do before production: a screen-reader pass (VoiceOver) on the production theme, and SEO sign-off.
+Still to do before production: the gates in `SC-DISCOVERY-01-R1-PRODUCTION-TRIAL.md` (SEO conditions, owner authorization, #27 deployed first) and a screen-reader pass (VoiceOver) on the production theme.
 
 ### Screenshots (local stack, public data)
 
@@ -161,7 +161,7 @@ All remain open and unchanged. R1 reuses ideas, not code branches.
 
 ## 8. Coordination
 
-* SEO: no changes to canonical, robots, sitemaps, redirects, titles, meta, or structured data; verified byte-for-byte outside the block. Sign-off requested from the SEO workstream before production.
+* SEO: no changes to canonical, robots, sitemaps, redirects, titles, meta, or structured data; verified byte-for-byte outside the block. Conditional SEO sign-off received 2026-12-02 (SC-SEO-04); the conditions are gates in `SC-DISCOVERY-01-R1-PRODUCTION-TRIAL.md` §1–§2.
 * Parity policy (#27): `release/production-baseline.sha256` refreshed in this branch; adds one file, changes `class-sc-library-python-backend.php` and the main plugin file.
 
 ## 9. Next: R2 (personalized discovery on Publications)
