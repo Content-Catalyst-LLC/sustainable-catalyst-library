@@ -20,6 +20,12 @@ explorer drawer → WordPress sc-library/v1/explorer/records/{id}/related   (fla
                          └─ legacy ranking when the seed is not ranked by the shared core
                             (pages, foundation documents, unknown ids), when nothing qualifies,
                             or when the index/database is unavailable; response says engine: "legacy"
+                  WordPress, flag on only:
+                    · hard 2 s backend budget; timeout, error or 5xx → existing WordPress fallback (HTTP 200, never 5xx)
+                    · every shared result re-checked live before it is returned: published, public, not
+                      password-protected, not noindex, catalogue URL == live permalink (moved/redirected
+                      records dropped, URLs never constructed), guides re-checked against KB governance,
+                      Hub articles against the current Hub listing; nothing left → WordPress fallback
 ```
 
 ## Evidence classes (never merged)
@@ -56,7 +62,7 @@ Harness: `dev/discovery-local/compare_explorer.py` (2,176 seeds, limit 6, all 14
 | Documented relationships shown | n/a | 0 (no edges exist) | unit tests cover edges, direction, provenance, non-seed edges |
 | Overlap with legacy (Jaccard) | | 0.28 | substantially different lists |
 | Backend time, in process (p50 / p95) | 6.9 / 12.0 ms | 24.2 / 36.9 ms | in-memory core + 2 indexed queries |
-| End to end through WordPress (p50 / p95, 60 seeds) | 59 ms | 70 / 97 ms | +11 ms median |
+| End to end through WordPress, warm (p50 / p95, 80 seeds) | 51 / 72 ms | 74 / 103 ms | +23 ms median, +31 ms p95, including live revalidation (1 primed post-cache query) |
 | Database queries per request | 1 | 2 | index already built for R1; rebuilt only on catalogue change |
 
 Per field (legacy → shared): subject-matter similarity rises in every field except Psychology (equal).
@@ -94,17 +100,32 @@ The explanation audit found word fragments in 29 of 24,687 shown terms (e.g. "sc
 - `tests/test_sc_discovery_r3b_explorer.py` (8): ranking and reasons from the shared core; identifiers and URLs from the catalogue; evidence classes; documented relationships only from recorded edges with the seed (direction, provenance); dropped non-public and duplicate-URL rows; fallback for non-seed types and empty lists; default route byte-identical; fallback on index failure.
 - R1 tokenizer test (accents, apostrophes, possessives).
 
+## SEO review (SC-SEO-04, 2026-12-03): conditional sign-off
+
+Low SEO risk: only a JSON response changes, fetched client-side after the reader opens the tab. HTML is byte-identical, there are no new crawlable links, and URLs, canonicals and sitemaps are unchanged.
+
+| Condition | Status |
+|---|---|
+| a. Flag off by default; legacy fallback kept; same contract, same IDs, URLs only from the catalogue | Met |
+| b. Keep `X-Robots-Tag: noindex` on the route; check headers at release | `noindex` is present (unchanged by R3-B). **Correction:** production sends `Cache-Control: public, max-age=300, stale-while-revalidate=600` on this route, not `no-store`; R3-B does not change headers. Raised with SEO. |
+| c. ≤ 2 s budget on the request path, automatic fallback, never a 5xx | Met: 2 s timeout when the flag is on; timeout, error, 5xx or empty → WordPress fallback with HTTP 200 (PHP fixture `tests/fixture_sc_discovery_r3b_explorer.php`) |
+| d. Re-check destinations at release; drop unpublished, noindex or redirected records at runtime | Runtime: met (live revalidation). Release-time probe: release step 2 |
+| e. Report p95 and error rate for 7 days after release; rollback on any 5xx from the route or a new sc-library PHP warning or fatal | Release step 4 |
+| Sequencing | Separate window from R1, ≥ 48 h apart; R1 first, R3-B only after R1's first 7 clean days; same window rules (09:00–16:00 MST, never hh:00–03 or 04:30–05:30, not before Dec 6, after GSC baselines) |
+| Baseline note | Pre-existing fatal at `class-sc-library-planner.php:841` on `…/library/registry?per_page=100` (HTTP 500 since Dec 2; file unchanged since Oct 7). Record it in the release baseline; it is not caused by SC-DISCOVERY-01. |
+
 ## Release (requires explicit authorization; after R1–R3 are released)
 
 1. Deploy backend and plugin; flag unset (explorer unchanged).
-2. Define `SC_LIBRARY_EXPLORER_SHARED_RELATED` as `true` (or the `sc_library_explorer_shared_related_enabled` filter). No cache purge needed: the drawer fetches results on demand.
-3. Watch: backend latency of `/v1/records/*/related`, error log, and the share of `engine: "legacy"` fallbacks.
+2. Within 24 h before the window: probe every destination the engine can show (200, no redirect, self-canonical, indexable, in a live sitemap); record headers of the route and the error-log baseline (including the planner fatal).
+3. Define `SC_LIBRARY_EXPLORER_SHARED_RELATED` as `true` (or the `sc_library_explorer_shared_related_enabled` filter). No purge needed; cached responses expire within 15 minutes (max-age 300 + stale 600).
+4. For 7 days, report: p95 latency and error rate of the route, share of `engine: "legacy"` / `wordpress-fallback` responses, error log. Roll back on any 5xx from the route or any new sc-library PHP warning or fatal.
 
 **Rollback:** remove the constant; the next request uses the legacy ranking. Nothing is stored.
 
 ## Open items
 
-- **SEO review** of the change to what the public `related` route returns (requested).
+- SEO condition (b): confirm the existing `public, max-age=300` caching (with `noindex`) is acceptable, or scope a header change separately.
 - **No documented relationships exist** (`library_edges` = 0). Until edges are recorded, the explorer can only offer suggestions; recording relationships is a separate editorial/data project.
 - **Legacy can surface password-protected posts** (catalogue stores them as public). Not changed here; a catalogue fix (exclude or mark non-public at sync) needs its own scope and decision.
 - Owner review of the two quality changes above (shorter lists; less field-crossing in five small humanities fields).
