@@ -1,0 +1,43 @@
+name: Shared research analysis (SC-DISCOVERY-01 R5)
+
+on:
+  pull_request:
+    paths:
+      - 'packages/sc-research-analysis/**'
+      - 'tools/sc-r5-*.py'
+      - '.github/workflows/sc-research-analysis.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/sc-research-analysis/**'
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.12', '3.13']   # Workspace image runs 3.12, Library backend 3.13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Standard library only (no third-party imports)
+        run: |
+          python - <<'PY'
+          import ast, pathlib, sys
+          allowed = set(sys.stdlib_module_names) | {'sc_research_analysis'}
+          bad = []
+          for f in pathlib.Path('packages/sc-research-analysis/sc_research_analysis').glob('*.py'):
+              for node in ast.walk(ast.parse(f.read_text())):
+                  names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0 else []
+                  bad += [f'{f.name}: {n}' for n in names if n and n.split('.')[0] not in allowed]
+          print('\n'.join(bad) or 'stdlib only'); sys.exit(1 if bad else 0)
+          PY
+      - run: pip install pytest
+      - run: python -m pytest -q packages/sc-research-analysis/tests
+      - name: Tools parse
+        run: python -m py_compile tools/sc-r5-citations.py tools/sc-r5-validate.py
