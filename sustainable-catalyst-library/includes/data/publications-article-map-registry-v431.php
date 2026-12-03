@@ -55,7 +55,7 @@ return array(
     ),
     'customary-indigenous-legal-orders' => array(
         'title' => 'Customary and Indigenous Legal Orders',
-        'url' => '/customary-indigenous-legal-orders/',
+        'url' => '/customary-and-indigenous-legal-orders-land-sovereignty-memory-and-legal-pluralism/',
         'field' => 'Global Governance',
         'field_order' => 1,
         'group' => 'Legal Traditions',
@@ -1387,7 +1387,7 @@ return array(
     ),
     'symbolism-style-cultural-meaning' => array(
         'title' => 'Symbolism, Style, and Cultural Meaning',
-        'url' => '/symbolism-style-cultural-meaning/',
+        'url' => '/symbolism-style-and-cultural-meaning/',
         'field' => 'Meaning',
         'field_order' => 13,
         'group' => '',
@@ -1396,7 +1396,7 @@ return array(
     ),
     'creative-form-composition-interpretation' => array(
         'title' => 'Creative Form, Composition, and Interpretation',
-        'url' => '/creative-form-composition-interpretation/',
+        'url' => '/creative-form-composition-and-interpretation/',
         'field' => 'Meaning',
         'field_order' => 13,
         'group' => '',

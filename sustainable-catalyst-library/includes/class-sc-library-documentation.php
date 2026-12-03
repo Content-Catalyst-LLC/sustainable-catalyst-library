@@ -273,7 +273,10 @@ final class SC_Library_Documentation {
     private function documentation_args(): array {
         return [
             'search' => ['sanitize_callback' => 'sanitize_text_field', 'default' => ''],
-            'category' => ['sanitize_callback' => 'sanitize_title', 'default' => ''],
+            // WordPress calls sanitize callbacks as ($value, $request, $key). sanitize_title()'s second
+            // parameter is $fallback_title, so passing it directly returned the WP_REST_Request object for
+            // an empty category and fatally broke every unfiltered listing (SC-FOUNDATIONS-01).
+            'category' => ['sanitize_callback' => static fn($value): string => sanitize_title(is_scalar($value) ? (string) $value : ''), 'default' => ''],
             'status' => ['sanitize_callback' => 'sanitize_key', 'default' => ''],
             'area' => ['sanitize_callback' => 'sanitize_text_field', 'default' => ''],
             'include_archived' => ['sanitize_callback' => 'rest_sanitize_boolean', 'default' => false],
@@ -465,6 +468,53 @@ final class SC_Library_Documentation {
         return rest_ensure_response($this->hydrate_document($row));
     }
 
+    /** Resolved Library record page for this request; null until first use (SC-FOUNDATIONS-02). */
+    private ?string $record_page_url = null;
+
+    /**
+     * Deep link that opens this document in the public Library explorer drawer.
+     *
+     * The explorer ([sc_library mode="explorer"]) reads ?library_record=<record_id> and resolves the
+     * canonical Library id "wordpress:<blog>:<post_type>:<post_id>"; a bare post id is not found.
+     * Returns '' when no published Library page is available, so callers omit the link instead of
+     * emitting a URL that 404s.
+     */
+    private function full_library_record_url(int $post_id, string $post_type): string {
+        $page = $this->library_record_page_url();
+        if ($page === '' || $post_id < 1) {
+            return '';
+        }
+        $record_id = class_exists('SC_Library_Python_Backend')
+            ? SC_Library_Python_Backend::record_id($post_id, $post_type)
+            : 'wordpress:' . get_current_blog_id() . ':' . sanitize_key($post_type) . ':' . $post_id;
+        return add_query_arg('library_record', $record_id, $page);
+    }
+
+    /**
+     * First candidate that resolves to a published page: the configured main Library page, then the
+     * public Knowledge Libraries page. Filterable via sc_library_documentation_record_page_url.
+     */
+    private function library_record_page_url(): string {
+        if ($this->record_page_url !== null) {
+            return $this->record_page_url;
+        }
+        $candidates = [(string) get_option('sc_library_main_page_url', ''), home_url('/knowledge-libraries/')];
+        $resolved = '';
+        foreach ($candidates as $candidate) {
+            $candidate = esc_url_raw($candidate);
+            if ($candidate === '') {
+                continue;
+            }
+            $page_id = url_to_postid($candidate);
+            if ($page_id > 0 && get_post_status($page_id) === 'publish') {
+                $resolved = $candidate;
+                break;
+            }
+        }
+        $this->record_page_url = (string) apply_filters('sc_library_documentation_record_page_url', $resolved);
+        return $this->record_page_url;
+    }
+
     private function hydrate_document(array $row): array {
         $post_id = (int) $row['post_id'];
         $meta = $this->metadata($post_id);
@@ -496,7 +546,7 @@ final class SC_Library_Documentation {
         if ($authority_url === '' && in_array($meta['authority_type'], ['webpage', 'methodology'], true)) {
             $authority_url = (string) $row['permalink'];
         }
-        $full_library_url = add_query_arg('library_record', $post_id, (string) get_option('sc_library_main_page_url', home_url('/research-library/')));
+        $full_library_url = $this->full_library_record_url($post_id, (string) $row['post_type']);
         $warning = $this->authority_warning($meta, $superseded_by);
 
         return [
@@ -537,11 +587,11 @@ final class SC_Library_Documentation {
             'full_library_url' => $full_library_url,
             'actions' => array_values(array_filter([
                 $meta['webpage_url'] || $row['permalink'] ? ['type' => 'webpage', 'label' => __('Open current webpage', 'sustainable-catalyst-library'), 'url' => $meta['webpage_url'] ?: (string) $row['permalink']] : null,
-                ['type' => 'record', 'label' => __('View full Library record', 'sustainable-catalyst-library'), 'url' => $full_library_url],
+                $full_library_url !== '' ? ['type' => 'record', 'label' => __('View full Library record', 'sustainable-catalyst-library'), 'url' => $full_library_url] : null,
                 $meta['pdf_url'] ? ['type' => 'pdf', 'label' => __('Download PDF snapshot', 'sustainable-catalyst-library'), 'url' => $meta['pdf_url']] : null,
                 $meta['repository_url'] ? ['type' => 'repository', 'label' => __('View repository', 'sustainable-catalyst-library'), 'url' => $meta['repository_url']] : null,
                 $meta['release_url'] ? ['type' => 'release', 'label' => __('View release record', 'sustainable-catalyst-library'), 'url' => $meta['release_url']] : null,
-                ($supersedes || $superseded_by || $dependencies || $related) ? ['type' => 'history', 'label' => __('View document history', 'sustainable-catalyst-library'), 'url' => $full_library_url . '#document-history'] : null,
+                ($full_library_url !== '' && ($supersedes || $superseded_by || $dependencies || $related)) ? ['type' => 'history', 'label' => __('View document history', 'sustainable-catalyst-library'), 'url' => $full_library_url . '#document-history'] : null,
                 ['type' => 'correction', 'label' => __('Report a correction', 'sustainable-catalyst-library'), 'url' => $meta['correction_url'] ?: home_url('/feature-suggestions/')],
             ])),
         ];

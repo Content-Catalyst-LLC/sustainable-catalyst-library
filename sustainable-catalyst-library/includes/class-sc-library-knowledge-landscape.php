@@ -16,7 +16,7 @@ final class SC_Library_Knowledge_Landscape {
         add_shortcode(self::SHORTCODE, [$this, 'render_shortcode']);
     }
 
-    private function enqueue_assets(): void {
+    public static function enqueue_assets(): void {
         wp_enqueue_style(
             'sc-library-knowledge-landscape-v5270',
             SC_LIBRARY_URL . 'assets/css/sc-library-knowledge-landscape-v5270.css',
@@ -27,7 +27,7 @@ final class SC_Library_Knowledge_Landscape {
             'sc-library-knowledge-landscape-v5270',
             SC_LIBRARY_URL . 'assets/js/sc-library-knowledge-landscape-v5270.js',
             [],
-            self::VERSION,
+            self::VERSION . '.1',
             true
         );
     }
@@ -114,7 +114,7 @@ final class SC_Library_Knowledge_Landscape {
             $nodes = [];
         }
 
-        $this->enqueue_assets();
+        self::enqueue_assets();
         $id = 'sc-kl-' . wp_generate_uuid4();
         $metrics = isset($payload['metrics']) && is_array($payload['metrics']) ? $payload['metrics'] : [];
         $semantic = isset($payload['semantic_analysis']) && is_array($payload['semantic_analysis']) ? $payload['semantic_analysis'] : [];
@@ -122,6 +122,7 @@ final class SC_Library_Knowledge_Landscape {
 
         ob_start();
         ?>
+        <?php if ($async_corpus) : ?><span id="publication-corpus-analysis"></span><?php endif; ?>
         <section id="<?php echo esc_attr($id); ?>" class="sc-kl" data-sc-kl-async="<?php echo $async_corpus ? '1' : '0'; ?>" style="--sc-kl-height:<?php echo esc_attr((string) $height); ?>px" data-sc-kl-root>
             <header class="sc-kl__header">
                 <div>

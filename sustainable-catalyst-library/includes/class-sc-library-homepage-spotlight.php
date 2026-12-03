@@ -13,6 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-sc-library-home-publication-landscape.php';
+
 final class SC_Library_Homepage_Spotlight {
     public const VERSION = '4.2.1';
     public const ITEM_POST_TYPE = 'sc_home_spotlight';
@@ -64,6 +66,7 @@ final class SC_Library_Homepage_Spotlight {
         add_action( 'trashed_post', array( $this, 'invalidate_cache' ) );
         add_action( 'untrashed_post', array( $this, 'invalidate_cache' ) );
 
+        add_action( 'rest_api_init', array( SC_Library_Home_Publication_Landscape::class, 'register' ) );
         add_shortcode( self::SHORTCODE, array( $this, 'shortcode' ) );
     }
 
@@ -1063,6 +1066,10 @@ final class SC_Library_Homepage_Spotlight {
         $context = sanitize_key( (string) $atts['context'] );
         if ( ! in_array( $context, array( 'library', 'publications' ), true ) ) {
             $context = 'library';
+        }
+
+        if ( 'publications' === $context && is_front_page() && SC_Library_Home_Publication_Landscape::enabled() ) {
+            return SC_Library_Home_Publication_Landscape::render();
         }
 
         $context_defaults = 'publications' === $context
