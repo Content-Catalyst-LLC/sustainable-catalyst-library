@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .db import get_pool
 from .platform_core import CoreOutboxRequest, enqueue_operation, list_bindings
+from .source_identity_resolution import normalize_doi
 
 CITATION_CONTRACT = "sc-library-citation-graph/1.0"
 CITATION_READINESS_CONTRACT = "sc-library-citation-graph-readiness/1.0"
@@ -25,9 +26,12 @@ def normalize_identifier(identifier_type: str, value: str) -> str:
     kind = str(identifier_type or "other").strip().lower()
     raw = " ".join(str(value or "").split()).strip()
     if kind == "doi":
+        canonical = normalize_doi(raw)  # one DOI rule set for the Library (source_identity_resolution)
+        if canonical:
+            return canonical
         raw = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", raw, flags=re.I)
         raw = re.sub(r"^doi:\s*", "", raw, flags=re.I)
-        return raw.lower()
+        return raw.lower()  # not a well-formed DOI: kept as declared (unresolved), as before
     if kind in {"pmid", "pmcid"}:
         raw = re.sub(rf"^{kind}:\s*", "", raw, flags=re.I)
         return raw.upper() if kind == "pmcid" else raw
