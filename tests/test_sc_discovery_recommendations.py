@@ -188,6 +188,7 @@ class Tokenizer(unittest.TestCase):
         self.assertEqual(tokens("Schrödinger equation"), ["schrodinger", "equation"])
         self.assertEqual(tokens("Qur\u2019anic and Qur'anic manuscripts"), ["quranic", "quranic", "manuscript"])
         self.assertEqual(tokens("Schrodinger"), tokens("Schrödinger"))
+        self.assertEqual(tokens("Schrödinger\u2019s cat and Newton's laws"), ["schrodinger", "cat", "newton", "laws"])
         for term in tokens("Gödel, Erdős, Poincaré, naïve café, Ṭabarī"):
             self.assertTrue(term.isascii() and len(term) > 2, term)
 

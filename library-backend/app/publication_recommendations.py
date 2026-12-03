@@ -89,13 +89,14 @@ def normalize_tag(value: Any) -> str:
     return " ".join(_singular(w) for w in words)
 
 
+_POSSESSIVE = re.compile(r"(?<=[^\W\d_])['\u2019\u02bc]s\b", re.IGNORECASE)
 _IN_WORD_APOSTROPHE = re.compile(r"(?<=[^\W\d_])['\u2019\u02bc](?=[^\W\d_])")
 
 
 def fold(text: str) -> str:
     """Case- and accent-insensitive text for tokenizing, so words are never split into fragments:
-    "Schrödinger" -> "schrodinger", "Qur'anic" -> "quranic"."""
-    text = _IN_WORD_APOSTROPHE.sub("", text)
+    "Schrödinger's" -> "schrodinger", "Qur'anic" -> "quranic"."""
+    text = _IN_WORD_APOSTROPHE.sub("", _POSSESSIVE.sub("", text))
     return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
 
 
