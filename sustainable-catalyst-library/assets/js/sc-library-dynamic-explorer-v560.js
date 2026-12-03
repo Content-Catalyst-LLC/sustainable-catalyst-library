@@ -260,11 +260,42 @@
       </div>
       <div data-drawer-tab-content="timeline" hidden><p>Open this tab to load record history.</p></div>`;
 
+    // SC-DISCOVERY-01 R3-B: shared-engine results carry their evidence. Recorded relationships
+    // (library_edges) are the only ones presented as established; everything else is a suggestion.
+    const list = (values) => (Array.isArray(values) ? values : []).map(cleanText).filter(Boolean).slice(0, 3).join(', ');
+    const reasonText = (reason) => {
+      switch (reason && reason.code) {
+        case 'shared_tags': return list(reason.tags) ? `Shared topics: ${list(reason.tags)}` : '';
+        case 'same_series': return reason.series ? `Same series: ${cleanText(reason.series)}` : '';
+        case 'same_field': return reason.field ? `Same research field: ${cleanText(reason.field)}` : '';
+        case 'similar_text': return list(reason.terms) ? `Similar subject matter: ${list(reason.terms)}` : '';
+        default: return '';
+      }
+    };
+    const relationText = (rel) => {
+      const relation = cleanText(rel && rel.relation).replace(/[_-]+/g, ' ');
+      if (!relation) return '';
+      const source = cleanText(rel.provenance_source);
+      return `Recorded relationship: ${relation}${rel.direction === 'incoming' ? ' (from this record)' : ''}${source ? ` · source: ${source}` : ''}`;
+    };
+    const explainedRelated = (rows) => `
+      <ul class="sc-library-explorer-drawer__related sc-library-explorer-drawer__related--explained" role="list">${rows.map((row) => {
+        const rels = (Array.isArray(row.relationships) ? row.relationships : []).map(relationText).filter(Boolean);
+        const why = (Array.isArray(row.reasons) ? row.reasons : []).map(reasonText).filter(Boolean).slice(0, 2);
+        const status = rels.length ? 'Documented relationship' : 'Suggested';
+        return `<li class="sc-library-explorer-drawer__related-item${rels.length ? ' is-documented' : ''}">
+          <a href="${esc(row.canonical_url || '#')}"><strong>${esc(row.title)}</strong><span>${esc(row.resource_label || typeLabel(row.object_type))}</span></a>
+          <p class="sc-library-explorer-drawer__why"><span class="sc-library-explorer-drawer__evidence">${esc(status)}</span> ${esc([...rels, ...why].join(' · '))}</p>
+        </li>`;
+      }).join('')}</ul>
+      <p class="sc-library-explorer-drawer__related-note">Suggestions come from shared topics, the Library's series and fields, and similar subject matter. They are not established research relationships unless marked “Documented relationship”.</p>`;
+
     const loadRelated = async (recordId, container) => {
       container.innerHTML = '<p>Loading related research…</p>';
       try {
         const data = await request(`records/${encodeURIComponent(recordId)}/related`, { limit: 6 });
         const rows = Array.isArray(data.results) ? data.results : [];
+        if (data.engine === 'shared' && rows.length) { container.innerHTML = explainedRelated(rows); return; }
         container.innerHTML = rows.length ? `<div class="sc-library-explorer-drawer__related">${rows.map((row) => `<a href="${esc(row.canonical_url || '#')}"><strong>${esc(row.title)}</strong><span>${esc(typeLabel(row.object_type))}</span></a>`).join('')}</div>` : '<p>No related records are available yet.</p>';
       } catch (_) { container.innerHTML = '<p>Related research is temporarily unavailable.</p>'; }
     };

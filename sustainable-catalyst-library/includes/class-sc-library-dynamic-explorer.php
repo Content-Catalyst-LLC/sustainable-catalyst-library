@@ -17,6 +17,12 @@ final class SC_Library_Dynamic_Explorer {
         add_action('rest_api_init', [$this, 'register_routes']);
     }
 
+    /** SC-DISCOVERY-01 R3-B: explorer "Related" ranked and explained by the shared engine (default off). */
+    public static function shared_related_enabled(): bool {
+        $enabled = defined('SC_LIBRARY_EXPLORER_SHARED_RELATED') && true === SC_LIBRARY_EXPLORER_SHARED_RELATED;
+        return (bool) apply_filters('sc_library_explorer_shared_related_enabled', $enabled);
+    }
+
     public static function should_render(array $atts): bool {
         if (!empty($_GET['library_legacy'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
             return false;
@@ -141,7 +147,11 @@ final class SC_Library_Dynamic_Explorer {
     public function related(WP_REST_Request $request): WP_REST_Response {
         $record_id = sanitize_text_field(rawurldecode((string) $request['record_id']));
         $limit = min(12, max(1, absint($request->get_param('limit') ?: 6)));
-        $data = $this->backend_get('/v1/records/' . rawurlencode($record_id) . '/related', ['limit' => $limit]);
+        $params = ['limit' => $limit];
+        if (self::shared_related_enabled()) {
+            $params['engine'] = 'shared'; // SC-DISCOVERY-01 R3-B; the legacy ranking stays the backend's fallback
+        }
+        $data = $this->backend_get('/v1/records/' . rawurlencode($record_id) . '/related', $params);
         if (!is_wp_error($data)) {
             $data['transport'] = 'python';
             return rest_ensure_response($data);
