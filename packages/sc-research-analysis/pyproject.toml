@@ -1,0 +1,13 @@
+[project]
+name = "sc-research-analysis"
+version = "0.1.0"
+description = "Sustainable Catalyst shared scientific analysis: reference extraction, citation graph, bibliographic coupling, co-citation. Pure standard library; shared by the Research Library and Workspace."
+requires-python = ">=3.11"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["sc_research_analysis"]
