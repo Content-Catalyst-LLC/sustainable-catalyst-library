@@ -6,7 +6,7 @@ import json
 import re
 import unicodedata
 from typing import Any, Iterable
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 SOURCE_IDENTITY_CONTRACT = "sc-library-source-identity-resolution/1.0"
 SOURCE_IDENTITY_CLUSTER_CONTRACT = "sc-library-source-identity-cluster/1.0"
@@ -75,16 +75,41 @@ def normalize_label(value: Any) -> str:
     return " ".join(text.split())[:1000]
 
 
+_DOI_PREFIX = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|urn:doi:|doi:\s*)", re.I)
+_DOI_TRAILING = " .,;:'\"]>}"
+# In visible text and decoded links "<" and ">" can be part of a DOI (SICI DOIs such as
+# 10.1002/(SICI)1099-0984(199603)10:1<61::AID-PER246>3.0.CO;2-D); never apply this to raw HTML.
+_DOI_IN_TEXT = re.compile(r"10\.\d{4,9}/[^\s\"]+", re.I)
+
+
 def normalize_doi(value: Any) -> str | None:
-    raw = _text(value, limit=1000)
+    """Canonical DOI (DOI Handbook 2.4: case-insensitive): resolver, "doi:" and "urn:doi:" prefixes removed,
+    percent-decoding applied once, trailing sentence punctuation and unbalanced closing parentheses removed,
+    casefolded. Balanced parentheses stay (10.1016/S0140-6736(20)30183-5). None when the value is not a DOI."""
+    raw = _text(unquote(str(value or "")), limit=1000)
     if not raw:
         return None
-    raw = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", raw, flags=re.I)
-    raw = re.sub(r"^doi:\s*", "", raw, flags=re.I).strip()
-    raw = raw.rstrip(" .;,)")
+    raw = _DOI_PREFIX.sub("", raw).strip()
+    while raw:
+        if raw[-1] in _DOI_TRAILING:
+            raw = raw[:-1]
+        elif raw.endswith(")") and raw.count(")") > raw.count("("):
+            raw = raw[:-1]
+        else:
+            break
     if re.match(r"^10\.\d{4,9}/\S+$", raw, flags=re.I):
         return raw.casefold()
     return None
+
+
+def dois_in(text: Any) -> list[str]:
+    """Distinct canonical DOIs in visible text or an href, in order of first appearance."""
+    out: list[str] = []
+    for match in _DOI_IN_TEXT.finditer(unquote(str(text or ""))):
+        doi = normalize_doi(match.group(0))
+        if doi and doi not in out:
+            out.append(doi)
+    return out
 
 
 def normalize_isbn(value: Any) -> str | None:
