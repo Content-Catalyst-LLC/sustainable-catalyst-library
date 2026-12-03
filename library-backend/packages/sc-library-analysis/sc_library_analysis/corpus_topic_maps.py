@@ -213,8 +213,12 @@ def _multi_publication_analysis(
     nodes: dict[str, dict[str, Any]],
     edge_items: list[dict[str, Any]],
     records: dict[str, dict[str, Any]],
+    min_cooccurrence_evidence: int = 2,
 ) -> dict[str, Any]:
     """Compute deterministic cross-publication structures for linked scientific views.
+
+    ``min_cooccurrence_evidence`` (default 2, the established rule) is exposed for sensitivity evaluation (B7) only;
+    callers that do not pass it get exactly the previous behaviour.
 
     This layer deliberately uses only relationships already present in the corpus
     graph: metadata/reviewed concept membership, explicit citations and real
@@ -286,7 +290,7 @@ def _multi_publication_analysis(
             continue
         a, b = str(edge.get("source")), str(edge.get("target"))
         evidence = int(edge.get("evidence_count") or round(float(edge.get("weight") or 0.0)))
-        if a in topic_ids and b in topic_ids and evidence >= 2:
+        if a in topic_ids and b in topic_ids and evidence >= max(1, int(min_cooccurrence_evidence)):
             union(a, b)
     components: dict[str, list[str]] = defaultdict(list)
     for tid in topic_ids:

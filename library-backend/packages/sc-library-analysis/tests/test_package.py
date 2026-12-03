@@ -181,3 +181,53 @@ def test_gap_payload_requires_explicit_acceptance():
         raise AssertionError(kwargs)
     p = cc.gap_promotion_payload(cand, reviewer_ref="r", decision="accepted")
     assert p["declared_priority"] == "unspecified" and p["provenance"]["library_candidate"]["kind"] == cand["kind"]
+
+
+from sc_library_analysis import topic_map_evaluation as tme  # noqa: E402
+
+
+def test_topic_map_metrics_known_values():
+    ref = {"a": "x", "b": "x", "c": "y", "d": "y"}
+    assert tme.nmi(ref, ref) == 1.0 and tme.ari(ref, ref) == 1.0 and tme.purity(ref, ref) == 1.0
+    swapped = {"a": 1, "b": 1, "c": 2, "d": 2}  # labels are names only
+    assert tme.ari(swapped, ref) == 1.0 and tme.nmi(swapped, ref) == 1.0
+    crossed = {"a": 1, "b": 2, "c": 1, "d": 2}  # independent of the reference
+    assert tme.nmi(crossed, ref) == 0.0 and abs(tme.ari(crossed, ref) + 0.5) < 1e-12 and tme.purity(crossed, ref) == 0.5
+    singletons = {k: k for k in ref}
+    assert tme.purity(singletons, ref) == 1.0 and tme.ari(singletons, ref) == 0.0  # purity rewards fragmentation
+    ev = tme.evaluate_partition(singletons, {"series": ref})
+    assert ev["imbalance"]["items_in_singletons_share"] == 1.0 and ev["guardrails"]["agreement_is_scientific_validity"] is False
+    assert ev["references"]["series"]["pairs"]["pair_recall"] == 0.0
+
+
+def test_topic_map_metrics_exclude_unlabelled_items_and_match_reference_implementation():
+    pred = {"a": 1, "b": 1, "c": 2, "d": 2, "e": 2}
+    ref = {"a": "x", "b": "y", "c": "y", "d": "y", "e": None}
+    ev = tme.evaluate_partition(pred, {"field": ref})
+    assert ev["references"]["field"]["items_evaluated"] == 4 and ev["references"]["field"]["items_without_reference_label"] == 1
+    try:
+        from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
+    except ImportError:
+        return  # oracle is optional; CI installs it in the conformance job
+    import random
+    rng = random.Random(7)
+    for _ in range(200):
+        n = rng.randint(2, 60)
+        p = {str(i): rng.randint(0, rng.randint(0, 6)) for i in range(n)}
+        r = {str(i): rng.randint(0, rng.randint(0, 6)) for i in range(n)}
+        keys = sorted(p)
+        assert abs(tme.ari(p, r) - adjusted_rand_score([r[k] for k in keys], [p[k] for k in keys])) < 1e-9
+        assert abs(tme.nmi(p, r) - normalized_mutual_info_score([r[k] for k in keys], [p[k] for k in keys])) < 1e-9
+
+
+def test_topic_region_threshold_default_is_unchanged():
+    import inspect
+    sig = inspect.signature(corpus_topic_maps._multi_publication_analysis)
+    assert sig.parameters["min_cooccurrence_evidence"].default == 2
+
+
+def test_publication_partition_counts_untagged_and_spanning_publications():
+    analysis = {"topic_regions": [{"id": "region:1", "topic_ids": ["t1", "t2"]}, {"id": "region:2", "topic_ids": ["t3"]}]}
+    part = tme.publication_partition(analysis, {"p1": ["t1", "t2", "t3"], "p2": ["t3"], "p3": [], "p4": ["t1", "t3"]})
+    assert part["assignment"] == {"p1": "region:1", "p2": "region:2", "p4": "region:1"}  # tie goes to the larger region
+    assert part["publications_without_region"] == 1 and part["publications_spanning_several_regions"] == 2

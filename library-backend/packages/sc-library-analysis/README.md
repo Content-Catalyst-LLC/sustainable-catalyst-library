@@ -33,6 +33,7 @@ Python 3.10 to 3.13.
 | `methodology_intelligence` | Library 5.30 | `profile_methodology`, `compare_methodology_profiles`, `build_methodology_intelligence` |
 | `corpus_topic_maps` | Library corpus and knowledge maps | `_multi_publication_analysis` (topic Jaccard, union-find regions), `_knowledge_terrain_analysis`, `_linked_visual_query_analysis` |
 | `shared_references` | SC-DISCOVERY-01 B3 | `shared_reference_measures`, `reference_identity` |
+| `topic_map_evaluation` | SC-DISCOVERY-01 B7 | `nmi`, `ari`, `purity`, `imbalance`, `pair_analysis`, `evaluate_partition`, `compare_partitions`, `publication_partition` |
 | `core_conformance` | SC-DISCOVERY-01 M1 | `provider_profile`, `provider_run`, `shared_reference_network`, `topic_region_network`, `map_relation`, `evidence_context_export`, `gap_promotion_payload` |
 
 Research synthesis (Library 6.20) is **not** in the package. It stays inside the Library for its existing routes;
@@ -49,6 +50,7 @@ Pinned to Core commit `59b8444365525a58fd4f6a7e29a20d712769e1a2` (v4.21.0).
 | topic regions | community detection run (`connected-components`) and community assignments |
 | evidence-matrix links | relation mapping records, evidence anchors; evidence-context links only with a human review |
 | accepted gap candidates | `add_gap` payload for cross-study synthesis evidence gaps |
+| topic-map evaluation (B7) | `EvaluationMetricDefinition` / `EvaluationMetricResult` (AI evaluation benchmark contract), direction `informational` |
 
 Safeguards: edges are always `candidate`; nothing is promoted or treated as evidence; times and versions are
 arguments, identifiers are content hashes, so output is deterministic. Values the Library cannot supply truthfully
@@ -68,7 +70,8 @@ The provider is **not** registered in any running Core.
 ## Versioning
 
 Semantic versioning in `pyproject.toml` and `sc_library_analysis.__version__`. 2.0.0 removed research synthesis
-(breaking) and added `core_conformance`. Workspace pins an exact Library commit:
+(breaking) and added `core_conformance`. 2.1.0 added `topic_map_evaluation` and an optional topic-region threshold
+parameter (default unchanged). Workspace pins an exact Library commit:
 
 ```
 sc-library-analysis @ https://github.com/Content-Catalyst-LLC/sustainable-catalyst-library/archive/<commit>.tar.gz#subdirectory=library-backend/packages/sc-library-analysis

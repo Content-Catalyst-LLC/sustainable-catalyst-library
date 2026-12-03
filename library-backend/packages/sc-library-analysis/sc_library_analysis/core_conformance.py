@@ -37,6 +37,7 @@ LEGACY_RESULT_CONTRACT = "sc.core.analytical-runtime-provider.v1"
 NETWORK_CONTRACT = "sc.core.network-structure-community-motif-intelligence.v1"
 EVIDENCE_CONTEXT_CONTRACT = "sc.core.evidence-context-integration-layer.v1"
 CROSS_STUDY_CONTRACT = "sc.research.cross-study-evidence-synthesis.v1"
+BENCHMARK_CONTRACT = "sc.core.ai-evaluation-benchmark.v1"
 EXECUTION_HOSTS = ("provider-managed", "workspace")  # Library service, Workspace in-process (Core host vocabulary)
 NS = "sc-library"
 
@@ -74,6 +75,9 @@ CAPABILITIES = (
      ["sc-library-corpus-graph"], ["sc-library-topic-regions", NETWORK_CONTRACT]),
     ("shared-reference-measures", "bibliographic coupling and co-citation", "statistical",
      ["sc-library-citations"], ["sc-library-shared-reference-measures/1.0", NETWORK_CONTRACT]),
+    ("topic-map-evaluation", "agreement of a topic-map partition with reference classifications (NMI, ARI, purity)",
+     "statistical", ["sc-library-topic-regions", "sc-library-reference-classifications"],
+     ["sc-library-topic-map-evaluation/1.0", BENCHMARK_CONTRACT]),
 )
 
 
@@ -481,3 +485,47 @@ def gap_promotion_payload(candidate: dict[str, Any], *, reviewer_ref: str, decis
         },
         "created_by": reviewer_ref,
     }
+
+
+# ---------------------------------------------------------------------------- topic-map evaluation (B7)
+
+_METRICS = {
+    "nmi": ("Normalized mutual information (arithmetic mean normalisation)", "Strehl and Ghosh 2002; arithmetic mean as in scikit-learn"),
+    "ari": ("Adjusted Rand index", "Hubert and Arabie 1985"),
+    "purity": ("Cluster purity", "Manning, Raghavan and Schuetze 2008, section 16.3"),
+}
+
+
+def topic_map_evaluation_metrics(evaluation: dict[str, Any]) -> dict[str, Any]:
+    """Core ``EvaluationMetricDefinition`` and ``EvaluationMetricResult`` objects for one B7 evaluation.
+
+    Only these model-neutral objects of Core's evaluation contract are used: its evaluation run and benchmark result
+    require an AI model version, and a topic map is not an AI model. Provenance of the run is the provider result
+    envelope (``provider_run``). Direction is ``informational``: agreement with editorial classifications is
+    descriptive, so a higher value is not declared better.
+    """
+    if evaluation.get("schema") != "sc-library-topic-map-evaluation/1.0":
+        raise ValueError("expected sc-library-topic-map-evaluation/1.0")
+    definitions, results = [], []
+    for ref_name, ref in sorted(evaluation["references"].items()):
+        for key, (name, method) in _METRICS.items():
+            metric_id = f"{NS}:metric:{key}:{ref_name}"
+            definitions.append({
+                "metric_id": metric_id, "name": f"{name} against {ref_name}", "task": "other",
+                "direction": "informational", "unit": None, "target_value": None, "threshold": None,
+                "aggregation": "none", "method_ref": method,
+                "implementation_ref": f"sc_library_analysis.topic_map_evaluation.{key} {PACKAGE_VERSION}",
+                "implementation_sha256": None,
+                "metadata": {"reference_classification": ref_name, "descriptive_validation_only": True},
+            })
+            results.append({
+                "metric_ref": metric_id, "value": ref[key], "passed": None, "sample_count": ref["items_evaluated"],
+                "confidence_interval": None,
+                "metadata": {"partition": evaluation["partition"],
+                             "partition_fingerprint_sha256": evaluation["partition_fingerprint_sha256"],
+                             "parameters": evaluation["parameters"],
+                             "items_without_reference_label": ref["items_without_reference_label"],
+                             "agreement_is_scientific_validity": False},
+            })
+    return {"contract": BENCHMARK_CONTRACT, "core_commit": CORE_COMMIT,
+            "metric_definitions": definitions, "metric_results": results}
