@@ -66,7 +66,7 @@ SEO preference (2026-12-03): R1 first, measured alone. R3-B after R1's first 7 c
 | R3 foundation | complete | default equals R1; 8 of 2,176 lists; 190-page render PASS | to be probed at release | Not yet: after R1; catalogue check |
 | R3 Hub | complete (synthetic fixtures) | fail-closed adapter and listing | indexable only while listed (bridge 0.6.1) | Dormant: 0 public Hub articles |
 | R3 guides | complete | 0 guides qualify today; what-if relevance reviewed | to be probed at release | Dormant: needs verified guides + sync authorization |
-| R3-B | complete | see `SC-DISCOVERY-01-R3B.md`; flag-off byte-identical; 26,870 explanations verified | conditional sign-off; header question (b) open | Not yet: after R1 + 7 days |
+| R3-B | complete | see `SC-DISCOVERY-01-R3B.md`; flag-off byte-identical; 26,870 explanations verified | conditional sign-off (all conditions met in code; release checks listed) | Not yet: after R1 + 7 days |
 
 ## 4. Gates and open items
 
@@ -80,7 +80,6 @@ SEO preference (2026-12-03): R1 first, measured alone. R3-B after R1's first 7 c
 | G6 destination probe within 24 h | each release with new link targets | development | ready to run |
 | G7 separate windows; 44 held SEO article corrections not in the trial window | each release | owner + SEO | planned |
 | VoiceOver pass on the production theme | R1 (at trial), R2 | development + owner | not done |
-| SEO R3-B (b): `public, max-age=300` vs `no-store` on the explorer route | R3-B | SEO | raised |
 | Owner review of R3-B quality changes (shorter lists; less field-crossing in five small humanities fields) | R3-B | owner | open |
 
 ### Production observations to carry into every release baseline (not caused by SC-DISCOVERY-01)
@@ -94,6 +93,7 @@ SEO preference (2026-12-03): R1 first, measured alone. R3-B after R1's first 7 c
 ## 5. Rollback (every component)
 
 Unset the component's flag; the next request uses the previous behaviour. Nothing is stored server-side for visitors.
+- **R3-B:** cached explorer responses expire within ~15 minutes; purge `/wp-json/sc-library/v1/explorer/` if a server or edge page cache holds them.
 - **R1:** additionally `wp sc-library related-publications purge`, then purge only the trial URLs.
 - **R2:** device data stays on the device. Turning the flag off removes the UI; the page's "erase" control and clearing site data remove it.
 - **R3 guides:** with the flag removed, `guides-sync --apply` also removes guides from the catalogue.

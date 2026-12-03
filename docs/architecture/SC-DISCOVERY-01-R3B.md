@@ -1,6 +1,6 @@
 # SC-DISCOVERY-01 · R3-B: Research Library explorer "Related" from the shared engine
 
-Status: **feature branch, locally verified, not deployed.** Off by default. Stacked on R3 (#30) → R2 (#29) → R1 (#28) → #27.
+Status: **feature branch, locally verified, SEO conditional sign-off (2026-12-03), not deployed.** Off by default. Stacked on R3 (#30) → R2 (#29) → R1 (#28) → #27.
 Owner decision 4 (2026-12-03): approved, behind a flag, legacy ranking kept as fallback and rollback.
 
 ## What changes, and what does not
@@ -107,7 +107,7 @@ Low SEO risk: only a JSON response changes, fetched client-side after the reader
 | Condition | Status |
 |---|---|
 | a. Flag off by default; legacy fallback kept; same contract, same IDs, URLs only from the catalogue | Met |
-| b. Keep `X-Robots-Tag: noindex` on the route; check headers at release | `noindex` is present (unchanged by R3-B). **Correction:** production sends `Cache-Control: public, max-age=300, stale-while-revalidate=600` on this route, not `no-store`; R3-B does not change headers. Raised with SEO. |
+| b. Route keeps `X-Robots-Tag: noindex`; `Cache-Control` stays at the current baseline (`public, max-age=300, stale-while-revalidate=600`), never longer; verify both at release | Met (R3-B changes no headers). SEO accepted the existing caching on 2026-12-03. |
 | c. ≤ 2 s budget on the request path, automatic fallback, never a 5xx | Met: 2 s timeout when the flag is on; timeout, error, 5xx or empty → WordPress fallback with HTTP 200 (PHP fixture `tests/fixture_sc_discovery_r3b_explorer.php`) |
 | d. Re-check destinations at release; drop unpublished, noindex or redirected records at runtime | Runtime: met (live revalidation). Release-time probe: release step 2 |
 | e. Report p95 and error rate for 7 days after release; rollback on any 5xx from the route or a new sc-library PHP warning or fatal | Release step 4 |
@@ -121,11 +121,10 @@ Low SEO risk: only a JSON response changes, fetched client-side after the reader
 3. Define `SC_LIBRARY_EXPLORER_SHARED_RELATED` as `true` (or the `sc_library_explorer_shared_related_enabled` filter). No purge needed; cached responses expire within 15 minutes (max-age 300 + stale 600).
 4. For 7 days, report: p95 latency and error rate of the route, share of `engine: "legacy"` / `wordpress-fallback` responses, error log. Roll back on any 5xx from the route or any new sc-library PHP warning or fatal.
 
-**Rollback:** remove the constant; the next request uses the legacy ranking. Nothing is stored.
+**Rollback:** remove the constant; cached responses expire within about 15 minutes (max-age 300 + stale 600). If a server or edge page cache also stores this route, purge `/wp-json/sc-library/v1/explorer/` as well. Nothing is stored.
 
 ## Open items
 
-- SEO condition (b): confirm the existing `public, max-age=300` caching (with `noindex`) is acceptable, or scope a header change separately.
 - **No documented relationships exist** (`library_edges` = 0). Until edges are recorded, the explorer can only offer suggestions; recording relationships is a separate editorial/data project.
 - **Legacy can surface password-protected posts** (catalogue stores them as public). Not changed here; a catalogue fix (exclude or mark non-public at sync) needs its own scope and decision.
 - Owner review of the two quality changes above (shorter lists; less field-crossing in five small humanities fields).
