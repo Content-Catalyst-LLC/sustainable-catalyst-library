@@ -10,7 +10,7 @@ Status as of 2026-12-03. **Nothing is merged, deployed or enabled.** Merging, de
 | #28 R1 | `feature/sc-discovery-01-r1-related` (ecb4418) | #27 | Explained related publications on articles; one-field trial | `SC_LIBRARY_RELATED_PUBLICATIONS`, `…_FIELDS` | pass |
 | #29 R2 | `feature/sc-discovery-01-r2-personal-discovery` (bc05e9b) | #28 | Opt-in, device-local personal discovery on Publications | `SC_LIBRARY_PERSONAL_DISCOVERY` | pass |
 | #30 R3 | `feature/sc-discovery-01-r3-unified-types` (477bc81) | #29 | Resource types: foundation documents, Research Hub, verified KB guides | `SC_LIBRARY_DISCOVERY_RESOURCE_TYPES` (WordPress and backend) | pass |
-| #31 R3-B | `feature/sc-discovery-01-r3b-explorer` (bbf2376) | #30 | Explorer "Related" from the shared engine | `SC_LIBRARY_EXPLORER_SHARED_RELATED` | pass |
+| #31 R3-B | `feature/sc-discovery-01-r3b-explorer` (head of branch) | #30 | Explorer "Related" from the shared engine | `SC_LIBRARY_EXPLORER_SHARED_RELATED` | pass |
 
 Each PR contains only its own commits on top of its base. Every flag defaults to off, and with all flags off the site is byte-identical to its base (verified per PR).
 
