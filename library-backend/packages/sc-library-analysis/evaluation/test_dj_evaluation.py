@@ -80,3 +80,29 @@ def test_review_page_keeps_safeguards_for_both_methods(kw):
         assert "Topic stability distribution" in page and "least stable" in page
     else:
         assert "Not measured for this method" in page and "no stability stratum" in page
+
+
+def test_method_comparison_profiles_graphs_and_runtime_styles(tmp_path):
+    import community_method_comparison as cmc
+    g = _review_graph()
+    lei = _run(g, method="leiden", resolution=1.0); base = _run(g, method="connected-components", min_cooccurrence=1)
+    result = cmc.build(g, lei, base)
+    base_s, lei_s = result["summaries"]
+    assert base_s["method"] == "connected-components" and base_s["topic_stability_median"] is None and lei_s["topic_stability_median"] is not None
+    assert len(result["profiles"]) == 2 and len(result["graphs"]) == 3
+    assert sorted(p["memberships"]["primary"] for p in result["profiles"]) == [12, 13]  # bridge goes to one community (tie rule)
+    for p in result["profiles"]:
+        assert p["memberships"]["primary"] in (12, 13) and p["representative_publications"] and p["strongest_relationships"]
+        assert p["baseline"]["leiden_communities_merged"] == 2  # the bridge publication merges both groups at threshold 1
+        assert p["baseline"]["weakest_tie_examples"] == [["T1", "U1"]] or p["baseline"]["weakest_tie_examples"] == [["U1", "T1"]]
+        assert not any(k.startswith("_") for k in p)
+    for gr in result["graphs"]:
+        assert gr["schema"] == "sc-shared-research-graph/1.0" and gr["boundaries"]["promotedToKnowledgeGraph"] is False
+        assert {n["kind"] for n in gr["nodes"]} <= {"community", "topic", "publication"}
+        assert all(e["explicit"] is False for e in gr["edges"])
+        ids = {n["id"] for n in gr["nodes"]}
+        assert all(e["source"] in ids and e["target"] in ids for e in gr["edges"])
+    html_page = cmc.page(result, "assets/runtime.js", "assets/runtime.css")
+    assert "Owner review, local only" in html_page and "SCSharedResearchGraphRuntime" in html_page and "</script><" not in html_page.split('id="graphs">')[1].split("</script>")[0]
+    css = cmc.extract_runtime_css(".a{x:1}.sgr-head{y:2}@media(max-width:9px){.b{z:3}.sgr-x{w:4}}.shared-research-graph{v:5}")
+    assert css == ".sgr-head{y:2}\n@media(max-width:9px){.sgr-x{w:4}}\n.shared-research-graph{v:5}"
