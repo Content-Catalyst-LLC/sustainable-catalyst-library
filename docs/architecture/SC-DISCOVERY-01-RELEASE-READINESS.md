@@ -1,110 +1,206 @@
-# SC-DISCOVERY-01 · R1–R3 dependency, merge sequence and production readiness
+# SC-DISCOVERY-01 · R1–R3 release readiness (consolidated)
 
-Status as of 2026-12-03. **Nothing is merged, deployed or enabled.** Merging, deployment, live catalogue synchronization and production feature activation each need explicit owner authorization.
+Status as of 2026-12-03. The owner has approved the Natural Science production trial **in principle**; final
+deployment authorization is **outstanding**. **Nothing is merged, deployed or enabled.** No deployment before
+2026-12-06 or before every SEO release condition is met. Merging, deployment, catalogue synchronization and feature
+activation each need explicit owner authorization.
 
-## 1. The stack
+Companion documents: `SC-DISCOVERY-01-R1-PRODUCTION-TRIAL.md` (the trial runbook: release steps, monitoring,
+rollback, acceptance), `SC-DISCOVERY-01-R1.md`, `-R2.md`, `-R3.md`, `-R3B.md`.
 
-| PR | Branch (head) | Base | What | Flag (default off) | CI |
+## 1. Pull requests and CI (checked 2026-12-03)
+
+| PR | Branch head | Base | State | Mergeable | CI |
 |---|---|---|---|---|---|
-| #27 | `fix/sc-seo-stab-01-production-parity` | `main` | Production parity + SC-SEO-STAB-01 fixes, drift gate | n/a (already live in production; repo catch-up) | pass |
-| #28 R1 | `feature/sc-discovery-01-r1-related` (ecb4418) | #27 | Explained related publications on articles; one-field trial | `SC_LIBRARY_RELATED_PUBLICATIONS`, `…_FIELDS` | pass |
-| #29 R2 | `feature/sc-discovery-01-r2-personal-discovery` (bc05e9b) | #28 | Opt-in, device-local personal discovery on Publications | `SC_LIBRARY_PERSONAL_DISCOVERY` | pass |
-| #30 R3 | `feature/sc-discovery-01-r3-unified-types` (477bc81) | #29 | Resource types: foundation documents, Research Hub, verified KB guides | `SC_LIBRARY_DISCOVERY_RESOURCE_TYPES` (WordPress and backend) | pass |
-| #31 R3-B | `feature/sc-discovery-01-r3b-explorer` (head of branch) | #30 | Explorer "Related" from the shared engine | `SC_LIBRARY_EXPLORER_SHARED_RELATED` | pass |
+| #27 production parity + SC-SEO-STAB-01 | c9596d5 | `main` (7a54547) | open, ready for review | yes | pass |
+| #28 R1 related publications | ecb4418 | #27 | draft | yes | pass |
+| #29 R2 personal discovery | bc05e9b | #28 | draft | yes | pass |
+| #30 R3 resource types | 477bc81 | #29 | draft (kept draft until merge order is executed) | yes | pass |
+| #31 R3-B explorer | branch head | #30 | draft | yes | pass |
 
-Each PR contains only its own commits on top of its base. Every flag defaults to off, and with all flags off the site is byte-identical to its base (verified per PR).
+Each PR contains only its own commits on top of its base.
 
-### Merge sequence
+Overlaps with other open PRs, found by file comparison, don't block the sequence:
 
-1. **#27** into `main`. Retarget #28 to `main`.
-2. **#28** (R1). Retarget #29.
-3. **#29** (R2). Retarget #30.
-4. **#30** (R3). Retarget #31.
-5. **#31** (R3-B).
-
-Merge in this order only. Retargeting before the base is merged would show the base's commits in the later PR. Deleting a merged base branch makes GitHub retarget the next PR automatically. After each merge, refresh `release/production-baseline.sha256` with `tools/production-drift-gate.sh --write` if CI's parity step reports a difference.
-
-### Overlap with other open PRs (from file comparison, 2026-12-03)
-
-| Other PR | Shared files | Nature |
+| Other PR | Shared files | How it resolves |
 |---|---|---|
-| #23 | field-spotlights hook line (R1); `library-plugin-checks.yml` | one-line conflict; CI steps additive |
-| #15, #17, #21 (parked SEO-03 stack, D2: preserve) | `library-backend/app/main.py`; workflow | routes additive; #16's helper must be called inside `packet_metadata()` if that stack is revived |
+| #23 | one hook line (R1) and the CI workflow | one-line conflict; CI steps are additive |
+| #15, #17, #21 (parked, preserved per D2) | `library-backend/app/main.py`, workflow | routes and CI steps are additive |
 | #16, #20, #22 | workflow | additive CI steps |
-| #3 | `library-backend/app/main.py` | different routes; textual merge only |
-| #27 | workflow; `release/production-baseline.sha256` | resolved by the sequence (baseline refreshed per merge) |
+| #3 | `main.py` | different routes; textual merge only |
 
-None of these overlaps block the sequence. Whichever PR lands second resolves the conflict, adding both sides' CI steps and routes.
+## 2. Merge and deployment sequence
 
-## 2. Release sequence (one change per window)
+**Merge (each step needs authorization):**
+1. #27 → `main`, then retarget #28 to `main`.
+2. #28 → `main`, then retarget #29.
+3. #29, then #30, then #31, each the same way.
 
-Merging is not deployment. Each release below is its own authorized window. SC-SEO-04 window rules apply to every window:
-- 09:00–16:00 MST;
-- never hh:00–03 or 04:30–05:30;
-- no other production change within 48 h either side.
+After each merge, CI's parity step checks `release/production-baseline.sha256`. Refresh it with
+`tools/production-drift-gate.sh --write` only if the merged change is intended.
 
-| # | Release | Earliest | Preconditions |
-|---|---|---|---|
-| W0 | #27 deployed (repo = production) | after owner authorization | drift gate PASS; LIB-1 registry sha unchanged |
-| W1 | **R1 trial**: backend + plugin; flag on for Natural Science only | **2026-12-06** (SEO day-7 review) | G1–G7 (below) |
-| — | R1 trial monitoring | 14 days minimum | acceptance criteria in the R1 trial document §7 |
-| W2 | **R3-B** explorer flag | ≥ 7 clean days after W1 and ≥ 48 h from any other change | SEO R3-B conditions; destination probe within 24 h |
-| W3 | R1 beyond Natural Science | after R1 trial acceptance | owner decision; new destination probe |
-| W4 | **R2** personal discovery | after R1 acceptance | owner usability review; VoiceOver pass |
-| W5 | R3 foundation documents | after R1 acceptance | 13 documents confirmed in the production catalogue; `/foundation-documents/` probe |
-| — | R3 Research Hub | when the Hub has released articles | separate authorization for the first `--apply` sync |
-| — | R3 knowledge-base guides | when guides qualify (0 today) | separate authorization for the first `guides-sync --apply`; eligibility rules are not relaxed |
+**Merging is not deployment.** Production receives code in separate windows. A merged but undeployed PR changes
+nothing in production.
 
-SEO preference (2026-12-03): R1 first, measured alone. R3-B after R1's first 7 clean days.
-
-## 3. Readiness by component
-
-| Component | Code | Local evidence | SEO | Production readiness |
+| Window | Change | Earliest | Content deployed | Flags after the window |
 |---|---|---|---|---|
-| R1 | complete | 190/190 trial pages PASS; 212 links 200; destinations identical to the SEO probe; explanations 0 fragments | conditional sign-off (stands after the tokenizer fix) | **Not yet**: G2, G3, G4, G5 open |
-| R2 | complete | opt-in, device-only, clear/disable verified; Publications page unchanged for anonymous visitors | n/a (no crawlable change) | Not yet: waits for R1 acceptance and owner usability review |
-| R3 foundation | complete | default equals R1; 8 of 2,176 lists; 190-page render PASS | to be probed at release | Not yet: after R1; catalogue check |
-| R3 Hub | complete (synthetic fixtures) | fail-closed adapter and listing | indexable only while listed (bridge 0.6.1) | Dormant: 0 public Hub articles |
-| R3 guides | complete | 0 guides qualify today; what-if relevance reviewed | to be probed at release | Dormant: needs verified guides + sync authorization |
-| R3-B | complete | see `SC-DISCOVERY-01-R3B.md`; flag-off byte-identical; 26,870 explanations verified | conditional sign-off (all conditions met in code; release checks listed) | Not yet: after R1 + 7 days |
+| W0 | #27 deployed (repo = production) | owner authorization | plugin tree at #27 | none |
+| W1 | **R1 Natural Science trial** | **2026-12-06** | backend (`publication_recommendations.py`, additive read-only routes) and the plugin at #28 | `SC_LIBRARY_RELATED_PUBLICATIONS = true`, `…_FIELDS = 'natural-science'` |
+| — | trial monitoring | 14 days minimum | — | unchanged |
+| W2 | R3-B explorer | ≥ 7 clean days after W1, ≥ 48 h from any change | plugin and backend at #31 | adds `SC_LIBRARY_EXPLORER_SHARED_RELATED` |
+| W3+ | R1 beyond Natural Science, one field per window | after trial acceptance | — | widen `…_FIELDS` |
+| separate | R2 personal discovery | after R1 acceptance and owner usability review | — | `SC_LIBRARY_PERSONAL_DISCOVERY` |
+| separate | R3 foundation documents | after R1 acceptance | — | `SC_LIBRARY_DISCOVERY_RESOURCE_TYPES` (WordPress and backend) |
+| separate | Knowledge-base guides | when guides qualify (0 today) and a sync is authorized | — | as above; first `guides-sync --apply` needs its own authorization |
+| separate | Research Hub | when the Hub has released articles | — | as above; first `--apply` needs its own authorization |
 
-## 4. Gates and open items
+**Deploying a later plugin tree without its flags is inert.** For example, if the plugin at #31 is deployed in W1, R2, R3 and R3-B
+stay off, because each needs its own constant. The trial window deploys the #28 tree, so the code in production matches
+exactly what is being trialled. This keeps attribution clean.
 
-| Gate | Needed for | Owner of the action | Status |
+## 3. Feature flags (all default off; verified)
+
+| Flag (wp-config constant unless noted) | Controls | Missing / empty means | Trial (W1) value |
 |---|---|---|---|
-| G1 SEO sign-off | R1 | SC-SEO-04 | conditional sign-off (2026-12-02), reconfirmed 2026-12-03 |
-| G2 production authorization | every release | owner | not given |
-| G3 #27 merged and deployed | R1 | owner | open |
-| G4 production backend matches repo (file hashes; the host has no git) | R1 (backend deploy) | owner: read-only host inspection was not permitted from this session | open |
-| G5 not before 2026-12-06; Search Console re-sign-in; GSC baseline | R1 | owner + SEO | pending |
-| G6 destination probe within 24 h | each release with new link targets | development | ready to run |
-| G7 separate windows; 44 held SEO article corrections not in the trial window | each release | owner + SEO | planned |
-| VoiceOver pass on the production theme | R1 (at trial), R2 | development + owner | not done |
-| Owner review of R3-B quality changes (shorter lists; less field-crossing in five small humanities fields) | R3-B | owner | open |
+| `SC_LIBRARY_RELATED_PUBLICATIONS` | R1 block on articles | off | `true` |
+| `SC_LIBRARY_RELATED_PUBLICATIONS_FIELDS` | which fields show the block | **no field** (fail-safe), `*` = all | `'natural-science'` |
+| `SC_LIBRARY_PERSONAL_DISCOVERY` | R2 | off | undefined |
+| `SC_LIBRARY_DISCOVERY_RESOURCE_TYPES` (WordPress) and backend env of the same name | R3 resources (foundation, research_article, method, guidance) | publications only | undefined / unset |
+| `SC_LIBRARY_EXPLORER_SHARED_RELATED` | R3-B explorer ranking | legacy ranking | undefined |
+| Knowledge-base guide sweep | runs only when `method` or `guidance` is enabled | no sweep | not enabled |
 
-### Production observations to carry into every release baseline (not caused by SC-DISCOVERY-01)
+**Verification:**
+- **Production today** (read-only, 2026-12-03): 0 blocks on three trial articles, and the recommendations route on the Library backend returns 404 (not deployed). This is as expected.
+- **Local, exact trial configuration**, with all 2,176 articles rendered (`eval/r1-isolation-sweep.json`, private):
+  - 190 / 190 Natural Science articles have exactly one block;
+  - 0 / 1,986 articles in other fields have a block;
+  - 0 pages render R3 resources;
+  - 0 pages carry R2 markup;
+  - 0 errors.
+  - The Natural Science trial is **isolated from every other research field**.
+- **Flag-off identity:**
+  - R1: out-of-trial pages are byte-identical to the baseline plugin;
+  - R3: the default configuration equals R1;
+  - R3-B: 63 / 63 explorer responses are byte-identical with its flag off.
 
-- `class-sc-library-planner.php:841` fatal on `…/library/registry?per_page=100` (HTTP 500 since Dec 2, reported by SC-SEO-04). The file is unchanged since Oct 7.
-- The legacy explorer ranking, search and bootstrap can return password-protected posts, because the catalogue sync marks every published post public. The shared engine excludes them. A catalogue fix needs its own scope.
-- `library_edges` is empty in production (0 documented relationships).
-- The production backend returns 404 for `/api/library/v1/recommendations/*`. That's expected until the R1 backend is deployed.
-- Library subdomain soft-404 (handed to the owner by SEO): no links to `library.` paths.
+## 4. SEO release conditions and the evidence each needs
 
-## 5. Rollback (every component)
+SC-SEO-04 gave conditional sign-off for R1 (2026-12-02, reconfirmed after the tokenizer fix) and for R3-B (2026-12-03).
+Its status update of 2026-12-03: SC-SEO-04 is closed as an implementation project; nothing has been applied since
+Dec 2, and nothing is scheduled Dec 4–20.
 
-Unset the component's flag; the next request uses the previous behaviour. Nothing is stored server-side for visitors.
-- **R3-B:** cached explorer responses expire within ~15 minutes; purge `/wp-json/sc-library/v1/explorer/` if a server or edge page cache holds them.
-- **R1:** additionally `wp sc-library related-publications purge`, then purge only the trial URLs.
-- **R2:** device data stays on the device. Turning the flag off removes the UI; the page's "erase" control and clearing site data remove it.
-- **R3 guides:** with the flag removed, `guides-sync --apply` also removes guides from the catalogue.
-- **Code rollback:** redeploy the previous plugin and backend build (the R1 trial document §6).
+| # | Condition | Evidence required | Status |
+|---|---|---|---|
+| C1 | #27 merged and deployed first; LIB-1 unchanged afterwards | drift gate PASS against production; LIB-1 registry sha `affc6da8…` before and after | **open** (G3) |
+| C2 | On or after 2026-12-06 | window date | **open** |
+| C3 | Owner signed in to Google Search Console; GSC baseline captured before the window: (a) sitemap drill-down + Pages totals and reasons; (b) URL Inspection on a fixed sample of 20 (10 trial, 10 destinations, including `/experimental-physics-measurement-noise-calibration-and-inference/`); (c) Googlebot access-log baseline for all 402 URLs | SC-SEO-04 monitor run on Dec 5 or 6; file path sent to this workstream | **open: treated as unmet until SEO confirms** |
+| C4 | Window 09:00–16:00 MST, never hh:00–hh:03 (origin 503s at hh:01:13–17; 8 events Nov 28–Dec 1), never 04:30–05:30 | window plan | planned |
+| C5 | **Postpone** if an origin outage of ≥ 3 minutes of 502/503 (like Dec 1, 14:30:50–14:34:03 MST, unexplained) happens within 24 h before the window | availability monitor and access logs for the prior 24 h | check on the day |
+| C6 | Purge only the 190 trial articles; warm-up ≤ 1 request/second | purge log | runbook §4 |
+| C7 | Destination probe within 24 h before release: all 212 destinations return 200 with no redirect, are self-canonical and indexable, and are in a live sitemap | `sc-discovery-prod-verify.py capture` output, 0 problems | last run 2026-12-02: 212 / 212 PASS (to repeat) |
+| C8 | One change per window, 48 h isolation both sides | change log | planned |
+| C9 | Record before release: last 7 availability-monitor rows, PHP error_log line count, GSC Pages totals; note the pre-existing GSC "1 error" on post-sitemap5 and the planner fatal (`class-sc-library-planner.php:841`, registry `per_page=100`) | baseline file | on the day |
+| C10 | **No held SEO package during the 14-day trial** unless the owner explicitly accepts the attribution impact. Held packages: the 11 article corrections on 44 trial posts, and B2A, B4, F1, E1, L1 (L2 advisory). If one is authorized: ±48 h from R1, purge the affected pages and re-run `verify_r1` | owner decision record | recorded; none scheduled |
+| C11 | Re-run `verify_r1` on the #28 build | 190 / 190 PASS | done locally 2026-12-02 (after the tokenizer fix); repeat on the release build |
+| C12 | Rollback triggers as listed in the runbook §6 | — | defined |
+| R3-B (a–e) | flag off by default; noindex and current `max-age=300` caching (never longer); ≤ 2 s budget, never 5xx; runtime revalidation; 7-day p95 and error-rate report | see `SC-DISCOVERY-01-R3B.md` | met in code; release checks listed |
 
-## 6. Verdict
+## 5. Compatibility with active SEO recovery work
 
-**Not ready for production today.** All code is complete, tested locally and in CI, and off by default. The first release (R1 trial, Natural Science) can be scheduled for **2026-12-06 at the earliest**, once:
-- the owner authorizes it (G2);
-- #27 is merged and deployed (G3);
-- the backend host inspection is done (G4);
-- the Search Console baseline is captured (G5).
+| Item | Effect on the trial |
+|---|---|
+| Changes since Dec 2 | None (plugin, mu-plugin, robots.txt unchanged; `.htaccess` content byte-identical to the sealed Nov 29 copy) |
+| Held packages | Held indefinitely; none in a window; C10 governs |
+| Sitemaps, robots, cache, CDN | No work planned; `/wp-sitemap.xml` stays registered |
+| URL changes to the 190 trial pages or 212 destinations | None expected |
+| Held redirect rules targeting trial destinations | `/genetics-and-inheritance/` → `/population-genetics-mathematics-of-inheritance/` and `/energy-storage/` → `/electrochemistry-batteries-energy-storage/`. Both affected trial URLs are **targets**, not sources. They stay 200 and canonical even if the rules are released. No impact on R1 links |
+| 503s on `/publications/` and category pages | not trial URLs; record in the baseline |
+| Library subdomain soft-404 | owner workstream; R1 links only to main-site articles |
 
-Every later component follows the sequence in §2, each in its own authorized window.
+**Verdict: compatible, provided C3, C5 and C10 are honoured.**
+
+## 6. Measurements
+
+**Before the window (day of release; runbook §3):**
+- drift gate;
+- backups (plugin tarball; DB export with `--default-character-set=utf8mb4`);
+- destination probe (212);
+- SEO signatures of the 190 trial pages;
+- TTFB of 5 trial and 5 control pages (10 samples each, 1 request/s);
+- C9 baseline;
+- C3 GSC baseline (from SEO).
+
+**After the window (+1 h, +24 h, daily for 3 days, then weekly, for at least 14 days; runbook §5):**
+
+| Signal | Threshold |
+|---|---|
+| `compare --expect-block` on 190 trial pages | 0 failures |
+| Destination probe (212) | 0 failures |
+| PHP error_log lines from the Library plugin | 0 new warnings or fatals |
+| Googlebot status on trial and destination URLs | no 5xx outside the hh:01 pattern |
+| 404/410 with a trial page as referrer | 0 |
+| TTFB, trial vs control, p50 delta | ≤ 50 ms (target ≤ 15 ms) |
+| Availability monitor | no alert attributable to R1 |
+| GSC Pages trend + 20-URL inspection sample | no adverse change attributable to R1 |
+
+No engagement tracking: the block carries no analytics, and the site has no consent layer (D6).
+
+## 7. Acceptance and rollback criteria (R1 trial)
+
+**Acceptance at end of trial**, all required:
+- Coverage: ≥ 98 % of trial pages show a block (expected 100 %).
+- SEO: 100 % of signatures unchanged, and no adverse GSC change.
+- Links: 0 broken, redirected or non-canonical links.
+- Explanation accuracy: 100 % (each reason is re-verified at render), plus a manual review of 30 blocks.
+- Relevance: owner review of 30 stratified blocks, with ≥ 80 % of items rated relevant and none rated misleading.
+- Diversity: mean distinct series ≥ 2.
+- Performance: TTFB p50 delta ≤ 15 ms (hard limit 50 ms); query delta ≤ 10 per page.
+- Stability: 0 new PHP warnings or fatals.
+- Accessibility: a VoiceOver pass on the production theme.
+
+**Rollback**, on any one trigger:
+- a Googlebot 5xx on a trial or destination URL outside the hh:01 pattern;
+- a block link returning 404, 410 or 3xx;
+- a new Library-plugin PHP warning or fatal;
+- an availability alert attributable to R1;
+- TTFB p50 delta above 50 ms;
+- any SEO-signature change.
+
+**Rollback procedure:**
+1. Remove the two constants.
+2. Run `wp sc-library related-publications purge`.
+3. Purge the 190 trial URLs.
+4. Run `compare` without `--expect-block` (expect PASS, no blocks).
+5. Optionally restore the previous plugin tree. The backend routes are additive and may stay.
+
+The time to a block-free page is the purge time; there's no stored visitor data.
+
+**Other components' rollback:**
+- R3-B: remove its constant. Cached responses expire within about 15 minutes; purge `/wp-json/sc-library/v1/explorer/` if a server or edge cache holds them.
+- R2: remove its constant. Device data stays on the device and can be erased by the visitor.
+- R3 guides: remove the type, then run `guides-sync --apply`.
+
+## 8. Gates (all required before W1)
+
+| Gate | Owner of the action | Status |
+|---|---|---|
+| G1 SEO sign-off | SC-SEO-04 | conditional sign-off; conditions in §4 |
+| G2 Production authorization for W0 and W1 | owner | **not given** |
+| G3 #27 merged and deployed, drift gate PASS, LIB-1 unchanged | owner (authorization), development (execution) | open |
+| G4 Production backend matches the repo (file hashes; the host has no git) | owner: read-only host inspection was not permitted from this workstream | open |
+| G5 On or after Dec 6; GSC sign-in valid; GSC baseline (C3) | owner + SEO | open |
+| G6 Destination probe within 24 h (C7) | development | ready |
+| G7 One change per window; no held SEO package during the trial (C8, C10) | owner + SEO | planned |
+| G8 No ≥ 3-minute origin outage in the prior 24 h (C5) | development, on the day | on the day |
+
+## 9. Verdict
+
+**Ready to schedule, not ready to deploy.** Code, tests, CI, isolation, flags and rollback are complete and
+verified. The trial is isolated to Natural Science, and every other component stays separately controlled and off.
+
+The first possible window is **2026-12-06**. It needs:
+- G2: owner authorization;
+- G3: #27 merged and deployed;
+- G4: backend host check;
+- G5: the GSC baseline from SEO;
+- G8: a clean 24 hours beforehand.
