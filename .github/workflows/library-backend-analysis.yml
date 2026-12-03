@@ -61,7 +61,7 @@ jobs:
             tests/test_sc_discovery_b2_identifiers.py tests/test_evidence_matrix_claim_support_workspace_v3220.py \
             tests/test_research_gap_novelty_v2420.py tests/test_methodology_intelligence_v2410.py \
             tests/test_research_synthesis_workspace_v3200.py tests/test_citation_graph_v2250.py \
-            tests/test_citation_graph_route_v2251.py
+            tests/test_citation_graph_route_v2251.py tests/test_sc_discovery_b4_corpus_citations.py
       - name: Full backend suite, no new failures
         # tests/known-failures-main.txt lists tests that already fail on main (version-marker assertions).
         # Any other failure fails the job; a listed test that starts passing is reported so the list can shrink.
@@ -128,3 +128,33 @@ jobs:
         run: |
           cp -r library-backend/packages/sc-library-analysis/conformance "$RUNNER_TEMP/conformance"
           cd "$RUNNER_TEMP/conformance" && python -m pytest -q -p no:cacheprovider -rA .
+
+  corpus-citations-postgres:
+    # SC-DISCOVERY-01 B4: the public corpus citation read runs its real SQL against a throwaway PostgreSQL loaded
+    # with app/schema.sql and public, private, internal, draft and rejected fixtures. No production data.
+    name: B4 corpus citation read on PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sc
+          POSTGRES_PASSWORD: sc-ci-only
+          POSTGRES_DB: b4test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U sc" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SC_TEST_DATABASE_URL: postgresql://sc:sc-ci-only@localhost:5432/b4test
+      DATABASE_URL: postgresql://sc:sc-ci-only@localhost:5432/b4test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install
+        working-directory: library-backend
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+      - name: Corpus read against the real schema
+        working-directory: library-backend
+        run: python -m pytest -q -p no:cacheprovider -rA tests/test_sc_discovery_b4_corpus_citations_pg.py

@@ -271,6 +271,7 @@ from .provenance_graph_service import (
     record_provenance as library_record_provenance, citations_for_record as library_record_citations,
     evidence_graph as library_evidence_graph, create_citation as create_library_citation,
     import_citations as import_library_citations, core_handoff as library_citation_core_handoff,
+    corpus_citations as library_corpus_citations, corpus_fingerprint as library_corpus_fingerprint,
 )
 from .research_graph_navigation import (
     contract as research_graph_navigation_contract,
@@ -6416,6 +6417,27 @@ async def library_api_v1_research_publication_export(request: Request) -> dict[s
     payload=await _library_workspace_json(request)
     try: return export_research_publication_draft(payload)
     except (ValueError,KeyError,TypeError) as exc: raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+_CORPUS_CITATION_PARAMS = {"relation", "after", "limit"}
+
+
+@app.get("/api/library/v1/citations")
+def library_api_v1_corpus_citations(request: Request, relation: str = "cites", after: int = 0, limit: int = 2000):
+    """SC-DISCOVERY-01 B4: public corpus citation read (no project, interest or user parameters; SC-010)."""
+    unknown = sorted(set(request.query_params) - _CORPUS_CITATION_PARAMS)
+    if unknown:  # the read never takes private research context; refuse rather than silently ignore it
+        raise HTTPException(status_code=400, detail=f"unsupported parameters: {', '.join(unknown)}")
+    from .citation_graph import CORPUS_RELATIONS, corpus_citation_state
+    if relation not in CORPUS_RELATIONS:
+        raise HTTPException(status_code=422, detail=f"relation must be one of {sorted(CORPUS_RELATIONS)}")
+    state = corpus_citation_state(relation)
+    etag = '"' + library_corpus_fingerprint({**state, "after": after, "limit": limit}, relation)[:32] + '"'
+    headers = {"ETag": etag, "Cache-Control": "public, max-age=3600", "Vary": "Accept-Encoding"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    body = library_corpus_citations(relation=relation, after=after, limit=limit, state=state)
+    return JSONResponse(body, headers=headers)
+
 
 @app.get("/api/library/v1/citations/{record_id:path}")
 def library_api_v1_record_citations(record_id: str, direction: str="both", limit: int=100) -> dict[str, Any]:

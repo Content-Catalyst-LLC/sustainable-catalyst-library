@@ -468,3 +468,50 @@ def shared_references(*, min_shared: int = 2, max_citers: int = 50, limit: int =
         rows = [dict(row) for row in cur.fetchall()]
     groups = {str(r["citing_record_id"]): {"field": r.get("field") or "", "series": r.get("series") or ""} for r in rows}
     return shared_reference_measures(rows, min_shared=min_shared, max_citers=max_citers, groups=groups, limit=limit)
+
+
+# --- SC-DISCOVERY-01 B4: public corpus citation read (extends the citation API; SC-010) --------------------------
+# Rows whose citing record is public and published. A row whose cited Library record is not public and published is
+# left out entirely (the rule of the per-record route), so nothing about non-public records leaks. No project,
+# interest or user parameter exists: the read is the same for every caller.
+
+CORPUS_RELATIONS = {"cites": ("cites",), "recommends": ("recommends",), "all": ("cites", "recommends")}
+_CORPUS_SCOPE = """
+      FROM library_citations c
+      JOIN library_records r ON r.record_id=c.citing_record_id
+      JOIN library_sources s ON s.source_key=r.source_key
+      LEFT JOIN library_records d ON d.record_id=c.cited_record_id
+     WHERE r.visibility='public' AND r.publication_status='published'
+       AND (c.cited_record_id IS NULL OR (d.visibility='public' AND d.publication_status='published'))
+       AND c.resolution_status <> 'rejected' AND c.relation_type = ANY(%s)
+"""
+
+
+def corpus_citation_state(relation: str = "cites") -> dict[str, Any]:
+    """Size and freshness of the public corpus citation set (for paging, caching and the corpus fingerprint)."""
+    relations = list(CORPUS_RELATIONS[relation])
+    with get_pool().connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) AS citations, count(DISTINCT c.citing_record_id) AS citing_records,"
+            " max(c.updated_at) AS citations_updated_at, max(r.indexed_at) AS records_indexed_at,"
+            " max(c.citation_id) AS max_citation_id" + _CORPUS_SCOPE,
+            (relations,),
+        )
+        return dict(cur.fetchone() or {})
+
+
+def corpus_citation_rows(*, relation: str = "cites", after: int = 0, limit: int = 2000) -> list[dict[str, Any]]:
+    """One keyset page of public corpus citation rows, ordered by citation_id."""
+    relations = list(CORPUS_RELATIONS[relation])
+    with get_pool().connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT c.citation_id,c.citation_key,c.citing_record_id,c.cited_record_id,c.identifier_type,"
+            " c.identifier_value,c.relation_type,c.extraction_method,c.confidence,c.locator,c.resolution_status,"
+            " c.metadata AS citation_metadata,c.updated_at,"
+            " r.canonical_url AS citing_url,r.source_key,r.revision AS citing_revision,r.content_hash AS citing_content_hash,"
+            " r.metadata->'license' AS record_license,s.metadata->'license' AS source_license,"
+            " r.metadata->>'field' AS field,r.metadata->>'series' AS series" + _CORPUS_SCOPE +
+            " AND c.citation_id > %s ORDER BY c.citation_id LIMIT %s",
+            (relations, int(after), int(limit)),
+        )
+        return [dict(row) for row in cur.fetchall()]
