@@ -11,6 +11,10 @@ from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlun
 
 DOI_PATTERN = re.compile(r'10\.\d{4,9}/[^\s"<>]+', re.IGNORECASE)
 _DOI_FULL = re.compile(r'^10\.\d{4,9}/\S+$')
+# Visible text and decoded hrefs never contain markup, so "<" and ">" may be part of a DOI there (SICI DOIs such as
+# 10.1002/(SICI)1099-0984(199603)10:1<61::AID-PER246>3.0.CO;2-D, often percent-encoded as %3C/%3E in links).
+# DOI_PATTERN keeps excluding them because the validator applies it to raw HTML.
+_DOI_IN_TEXT = re.compile(r'10\.\d{4,9}/[^\s"]+', re.IGNORECASE)
 _DOI_PREFIX = re.compile(r'^(?:https?://(?:dx\.)?doi\.org/|doi:\s*|urn:doi:)', re.IGNORECASE)
 _TRAILING = '.,;:\'"]>}'
 _TRACKING = re.compile(r'^(utm_[a-z]+|fbclid|gclid|mc_cid|mc_eid|ref|source)$', re.IGNORECASE)
@@ -31,7 +35,7 @@ def normalize_doi(value: str | None) -> str | None:
 def dois_in(text: str | None) -> list[str]:
     """Distinct normalised DOIs found in free text or in an href, in order of first appearance."""
     out: list[str] = []
-    for match in DOI_PATTERN.finditer(unquote(str(text or ''))):
+    for match in _DOI_IN_TEXT.finditer(unquote(str(text or ''))):
         doi = normalize_doi(match.group(0))
         if doi and doi not in out:
             out.append(doi)

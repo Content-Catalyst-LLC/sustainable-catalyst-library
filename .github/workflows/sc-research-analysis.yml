@@ -40,4 +40,4 @@ jobs:
       - run: pip install pytest
       - run: python -m pytest -q packages/sc-research-analysis/tests
       - name: Tools parse
-        run: python -m py_compile tools/sc-r5-citations.py tools/sc-r5-validate.py
+        run: python -m py_compile tools/sc-r5-citations.py tools/sc-r5-validate.py tools/sc-r5-methods.py

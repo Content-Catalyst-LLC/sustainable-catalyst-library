@@ -37,6 +37,8 @@ def test_doi_normalisation_variants_agree():
     assert {normalize_doi(f) for f in forms} == {'10.1037/0022-3514.92.6.1087'}
     sici = '10.1002/(SICI)1097-0258(19980115)17:1<1::AID-SIM1>3.0.CO;2-X'  # SICI DOIs legitimately contain < >
     assert normalize_doi(sici) == sici.lower()
+    encoded = 'https://doi.org/10.1002/(SICI)1099-0984(199603)10:1%3C61::AID-PER246%3E3.0.CO;2-D'  # held-out page 6735
+    assert dois_in(encoded) == ['10.1002/(sici)1099-0984(199603)10:1<61::aid-per246>3.0.co;2-d']
     assert normalize_doi('(see 10.1000/xyz)') is None and dois_in('(see 10.1000/xyz)') == ['10.1000/xyz']
     assert normalize_doi('10.1016/S0140-6736(20)30183-5') == '10.1016/s0140-6736(20)30183-5'  # balanced parentheses kept
     assert normalize_doi('not a doi') is None

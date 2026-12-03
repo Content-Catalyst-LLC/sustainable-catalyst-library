@@ -75,6 +75,65 @@ Precision and recall were 1.000 in every field. **The review was done by Claude 
 single-operator model; owner review is pending.** The sample is small, so a 0-error result bounds the true error
 rate only loosely (95% upper bound ≈ 0.4% per entry for 686 entries).
 
+### Held-out check (2026-12-03)
+
+The rules above were tuned while reviewing the 50-page sample, so its 1.000 scores are **development-set scores**
+and overstate how well the extractor generalises. A second stratified sample (seed 20261204, 49 pages; the one page
+shared with the first sample removed) was checked without changing any rule first.
+
+Method: automatic agreement between the independent regex view and the extractor by normalised text, with every
+disagreement read by hand; plus a precision screen in which every extracted entry with no year, "n.d." or DOI was
+read by hand. This is lighter than the item-by-item reading of the development sample.
+
+| Measure | Result |
+|---|---|
+| Raw items / extracted entries | 1,274 / 1,139 (citation 658, further reading 481) |
+| Raw items not extracted | 135, all navigation (back to top, previous/next, article and project maps); 0 references |
+| Extracted entries with no raw counterpart | 0 |
+| Precision screen | 19 flagged, 0 false (undated agency pages, classical works dated BCE) |
+| DOI capture | 42/43 before the fix, **43/43 after** |
+
+**Defect found:** a SICI DOI inside a percent-encoded doi.org link (`…10:1%3C61::AID-PER246%3E3.0.CO;2-D`) was
+cut at `%3C`. `dois_in` now accepts `<` and `>` in visible text and decoded links (`DOI_PATTERN`, which the
+validator applies to raw HTML, still excludes them). A regression test was added, and the development-sample sheets
+are byte-identical after the fix. Also self-reviewed; owner review pending. Raw data:
+`r5-data/holdout-sheet/`, `r5-data/holdout-score.json` (private).
+
+## Shared-reference methods assessment (2026-12-03)
+
+`tools/sc-r5-methods.py` compares four measures on the corpus graph, using identified references only (DOI,
+internal, URL) and the same hub cut (works cited by more than 50 publications):
+
+| Measure | Definition |
+|---|---|
+| raw | number of shared references (Kessler coupling strength) |
+| Jaccard | shared / union |
+| Salton | shared / √(\|A\| · \|B\|) (cosine) |
+| IDF | Σ log(N / citers) over shared references (rare shared references count more) |
+
+| Finding | Value |
+|---|---|
+| Pairs resting on exactly one shared reference | 15,049 of 22,193 (68%) |
+| Same nearest neighbour, raw vs IDF / Jaccard / Salton | 99.9% / 95.3% / 93.2% |
+| Same nearest neighbour, Salton vs IDF | 81.9% (the largest disagreement) |
+| Nearest neighbour in the **same series** | 78–79% for every measure |
+| Nearest neighbour in the same field, other series | 6–7% |
+| Nearest neighbour in **another field** | 14–15% |
+
+Interpretation and recommendation (for the owner; nothing is built from this):
+
+- The measure matters less than the threshold. Most pairs rest on a single shared reference, which is weak
+  evidence of anything; any display should require **at least 2 shared references** and show the count.
+- Coupling mostly rediscovers series structure, which R1 already uses. Its discovery value is in the
+  cross-series and cross-field minority. Report within-series and cross-series pairs separately rather than mixing
+  them in one ranked list.
+- Use **Salton** for ranking (it does not favour long bibliographies), with the raw count shown beside it. IDF
+  behaves almost exactly like raw on this corpus, so it adds little.
+- The five hub works (cited by 51–87 publications, e.g. planetary boundaries, *Thinking in Systems*) are excluded
+  from coupling. They are better shown as **foundational works** per field than as links between publications.
+- None of these measures says that two publications agree, reach the same conclusions, or support each other.
+  Shared citations show documented overlap only, and must be labelled that way.
+
 ## Corpus run (2,176 publications, local HTML, about 17 s)
 
 | | |
@@ -98,7 +157,8 @@ rule. Relationships between publications therefore come from shared references (
 - Text nodes dedupe only on identical normalised text, so formatting differences split a work.
 - URL identity depends on how the author linked the work; publisher landing pages and catalogue pages of the
   same book are different nodes.
-- The validation is a self-review of 50 pages; owner validation is pending.
+- The validation is a self-review of 50 development pages and a lighter held-out check of 49 pages; owner validation
+  is pending.
 - Coupling strength reflects citation habits (for example series that reuse one bibliography), not only topical
   closeness.
 
