@@ -64,6 +64,24 @@ def main(graph_path, result_path, out_path):
         f'<tr><td>{esc(meta[p]["title"])}</td><td>{esc(cname.get(m["primary"], m["primary"]))} ({m["primary_share"]})</td>'
         f'<td>{esc("; ".join(cname.get(x["community"], x["community"]) + " (" + str(x["share"]) + ")" for x in m["secondary"]))}</td></tr>'
         for p, m in secondary[:40])
+    # Stability distribution (10 bins) and communities linked through secondary memberships.
+    bins = [0] * 10
+    for x in stab:
+        bins[min(9, int(x * 10))] += 1
+    peak = max(bins) or 1
+    bars = "".join(
+        f'<rect x="{40 + i * 52}" y="{150 - 130 * b / peak:.1f}" width="44" height="{130 * b / peak:.1f}" fill="var(--edge)"><title>{i / 10:.1f}–{(i + 1) / 10:.1f}: {b} topics</title></rect>'
+        f'<text x="{62 + i * 52}" y="166" text-anchor="middle" class="lbl">{i / 10:.1f}</text>'
+        f'<text x="{62 + i * 52}" y="{144 - 130 * b / peak:.1f}" text-anchor="middle" class="lbl">{b}</text>'
+        for i, b in enumerate(bins))
+    hist = f'<svg viewBox="0 0 580 180" role="img" aria-label="Topic stability distribution">{bars}</svg>'
+    links = Counter()
+    for p_, m in mem.items():
+        for x in m["secondary"]:
+            links[(m["primary"], x["community"])] += 1
+    link_rows = "".join(
+        f'<tr><td>{esc(cname.get(a, a))}</td><td>{esc(cname.get(b, b))}</td><td>{n}</td></tr>'
+        for (a, b), n in links.most_common(25))
     untagged = "".join(f"<li>{esc(meta[p]['title'])}</li>" for p in r["publications_without_topics"])
     method = r["method"]; params = r["parameters"]
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -88,10 +106,12 @@ table{{border-collapse:collapse;width:100%;font-size:12px}} td,th{{border-bottom
 <dt>Spanning communities</dt><dd><strong>{s["publications_spanning_communities"]}</strong> ({s["publications_spanning_communities"] / max(1, s["publications_placed"]):.0%} of placed); {len(secondary)} have a secondary community holding at least {r["min_secondary_share"]:.0%} of their topics</dd>
 <dt>Communities</dt><dd>{s["communities"]}; largest holds {s["largest_primary_share"]:.1%} of placed publications</dd>
 <dt>Topic stability</dt><dd>mean {statistics.mean(stab):.2f}, median {statistics.median(stab):.2f}; {sum(1 for x in stab if x < 0.5)} of {len(stab)} topics below 0.5. {esc(r["stability_semantics"] or "")}</dd></dl>
+<h2>Topic stability distribution</h2><p class="note">Topics per stability band (mean Jaccard overlap across seeded repeats). Low bands mark topics whose community assignment should not be relied on.</p>{hist}
 <h2>Community map</h2><p class="note">Circles: communities by primary publications (≥10 shown), colour = dominant field, opacity = its share; lines = cross-community co-occurrence evidence.</p>
 <p>{" ".join(f'<span class="sw" style="background:{c}"></span>{esc(f)}' for f, c in colors.items())}</p>{svg_map(summary, colors)}
 <h2>Communities (largest 45)</h2><div class="wrap"><table><tr><th>Pubs (primary)</th><th>of which spanning</th><th>Topics</th><th>Stability</th><th>Top topics</th><th>Fields</th><th>Series</th><th>Unstable topics (&lt;0.5)</th><th>Example publications</th></tr>{table}</table></div>
 <h2>Publications with secondary memberships (strongest 40)</h2><div class="wrap"><table><tr><th>Publication</th><th>Primary (share)</th><th>Secondary (share)</th></tr>{sec_rows}</table></div>
+<h2>Communities linked through secondary memberships (top 25)</h2><p class="note">Publications whose primary community is on the left and which hold at least {r["min_secondary_share"]:.0%} of their topics in the community on the right. These are candidate cross-community relationships for review, not established links.</p><div class="wrap"><table><tr><th>Primary community</th><th>Secondary community</th><th>Publications</th></tr>{link_rows}</table></div>
 <h2>Publications without topics ({s["publications_without_topics"]})</h2><p class="note">No tag method can place these; they need tags or reviewed concepts.</p><ul>{untagged}</ul>
 </body></html>"""
     open(out_path, "w").write(page)
