@@ -8,3 +8,4 @@ httpx>=0.28,<1
 redis>=5.2,<7
 boto3>=1.40,<2
 argon2-cffi>=25.1,<26
+./packages/sc-library-analysis  # shared analysis package, SC-013 (path relative to library-backend/)

@@ -1,0 +1,226 @@
+{
+ "contract": "sc.core.computational-provider-contract.v1",
+ "core_commit": "59b8444365525a58fd4f6a7e29a20d712769e1a2",
+ "profiles": [
+  {
+   "capabilities": [
+    {
+     "capability_id": "sc-library:capability:evidence-matrix",
+     "engine_kind": "general",
+     "input_types": [
+      "sc-library-evidence-matrix-input/1.0"
+     ],
+     "operation": "claim-evidence matrix tabulation",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-claim-evidence-matrix/1.0",
+      "sc.core.evidence-context-integration-layer.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    },
+    {
+     "capability_id": "sc-library:capability:research-gap-candidates",
+     "engine_kind": "general",
+     "input_types": [
+      "sc-library-records",
+      "sc-library-methodology-intelligence"
+     ],
+     "operation": "corpus-relative research gap candidate detection",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-research-gap-candidate/1.0",
+      "sc.research.cross-study-evidence-synthesis.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    },
+    {
+     "capability_id": "sc-library:capability:methodology-profiles",
+     "engine_kind": "general",
+     "input_types": [
+      "sc-library-records"
+     ],
+     "operation": "reported study-method profiling",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-methodology-intelligence"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    },
+    {
+     "capability_id": "sc-library:capability:topic-regions",
+     "engine_kind": "general",
+     "input_types": [
+      "sc-library-corpus-graph"
+     ],
+     "operation": "topic overlap and connected-component topic regions",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-topic-regions",
+      "sc.core.network-structure-community-motif-intelligence.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    },
+    {
+     "capability_id": "sc-library:capability:shared-reference-measures",
+     "engine_kind": "statistical",
+     "input_types": [
+      "sc-library-citations"
+     ],
+     "operation": "bibliographic coupling and co-citation",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-shared-reference-measures/1.0",
+      "sc.core.network-structure-community-motif-intelligence.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    }
+   ],
+   "connectivity_verified": false,
+   "display_name": "Sustainable Catalyst Library specialist corpus and bibliometric analysis",
+   "engine_kinds": [
+    "general",
+    "statistical"
+   ],
+   "execution_authorized_by_core": false,
+   "execution_host": "provider-managed",
+   "implementation_state": "proposed",
+   "profile_id": "sc-library:provider:sc-library-analysis:provider-managed",
+   "provider_output_auto_promotes_evidence": false,
+   "provider_output_establishes_truth": false,
+   "provider_registry_ref": null,
+   "reference_profile_only": true,
+   "registry_binding_state": "proposed",
+   "runtime_or_service_version": "sc-library-analysis 2.0.0"
+  },
+  {
+   "capabilities": [
+    {
+     "capability_id": "sc-library:capability:evidence-matrix",
+     "engine_kind": "general",
+     "input_types": [
+      "sc-library-evidence-matrix-input/1.0"
+     ],
+     "operation": "claim-evidence matrix tabulation",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-claim-evidence-matrix/1.0",
+      "sc.core.evidence-context-integration-layer.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    },
+    {
+     "capability_id": "sc-library:capability:research-gap-candidates",
+     "engine_kind": "general",
+     "input_types": [
+      "sc-library-records",
+      "sc-library-methodology-intelligence"
+     ],
+     "operation": "corpus-relative research gap candidate detection",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-research-gap-candidate/1.0",
+      "sc.research.cross-study-evidence-synthesis.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    },
+    {
+     "capability_id": "sc-library:capability:methodology-profiles",
+     "engine_kind": "general",
+     "input_types": [
+      "sc-library-records"
+     ],
+     "operation": "reported study-method profiling",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-methodology-intelligence"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    },
+    {
+     "capability_id": "sc-library:capability:topic-regions",
+     "engine_kind": "general",
+     "input_types": [
+      "sc-library-corpus-graph"
+     ],
+     "operation": "topic overlap and connected-component topic regions",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-topic-regions",
+      "sc.core.network-structure-community-motif-intelligence.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    },
+    {
+     "capability_id": "sc-library:capability:shared-reference-measures",
+     "engine_kind": "statistical",
+     "input_types": [
+      "sc-library-citations"
+     ],
+     "operation": "bibliographic coupling and co-citation",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-shared-reference-measures/1.0",
+      "sc.core.network-structure-community-motif-intelligence.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    }
+   ],
+   "connectivity_verified": false,
+   "display_name": "Sustainable Catalyst Library specialist corpus and bibliometric analysis",
+   "engine_kinds": [
+    "general",
+    "statistical"
+   ],
+   "execution_authorized_by_core": false,
+   "execution_host": "workspace",
+   "implementation_state": "proposed",
+   "profile_id": "sc-library:provider:sc-library-analysis:workspace",
+   "provider_output_auto_promotes_evidence": false,
+   "provider_output_establishes_truth": false,
+   "provider_registry_ref": null,
+   "reference_profile_only": true,
+   "registry_binding_state": "proposed",
+   "runtime_or_service_version": "sc-library-analysis 2.0.0"
+  }
+ ]
+}
