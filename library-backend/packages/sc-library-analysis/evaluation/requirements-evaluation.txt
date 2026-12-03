@@ -1,0 +1,5 @@
+# D-J experiment-only dependencies (free, open source). Not dependencies of sc-library-analysis or the Library backend.
+networkx==3.7          # BSD-3-Clause: Louvain and Leiden reference implementations
+scikit-learn==1.9.1    # BSD-3-Clause: independent NMI/ARI oracle in tests
+# Optional local cross-check only, never installed in CI or production (GPL):
+#   igraph==1.0.0 leidenalg==0.12.0
