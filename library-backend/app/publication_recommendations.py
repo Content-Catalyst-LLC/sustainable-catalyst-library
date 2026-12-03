@@ -81,6 +81,22 @@ NON_WORD_RE = re.compile(r"[^a-z0-9]+")
 RESOURCE_TYPES_ENV = "SC_LIBRARY_DISCOVERY_RESOURCE_TYPES"
 
 
+SUPPORT_GUIDE_TYPE = "sc_support_article"
+SUPPORT_GUIDE_SCHEMA = "sc-library-support-guide/1.0"
+# Knowledge-base article type -> resource kind. Troubleshooting, FAQ, known-issue and release-note
+# articles are product support, not research resources, and are never eligible.
+SUPPORT_GUIDE_KINDS = {
+    "research-protocol": "method",
+    "how-to": "guidance",
+    "getting-started": "guidance",
+    "reference": "guidance",
+    "developer-reference": "guidance",
+    "overview": "guidance",
+}
+SUPPORT_GUIDE_VERIFIED = ("verified", "verified_with_limitations")
+SUPPORT_GUIDE_INTEGRITY = ("ready", "review")
+
+
 @dataclass(frozen=True)
 class ResourceType:
     kind: str
@@ -97,8 +113,9 @@ RESOURCE_TYPES: dict[str, ResourceType] = {
     "publication": ResourceType("publication", PUBLICATION_TYPES, "Publication", True, True, MAX_LIMIT, False),
     "foundation": ResourceType("foundation", ("sc_foundation_doc",), "Foundation document", False, True, 1, True),
     "research_article": ResourceType("research_article", ("research_article",), "Research Hub article", True, True, 2, True),
-    "method": ResourceType("method", ("sc_method",), "Method", False, True, 1, True, available=False),
-    "guidance": ResourceType("guidance", ("sc_guidance",), "Technical guidance", False, True, 1, True, available=False),
+    # Owner decision 3: published, verified knowledge-base guides and protocols only (see support_guide_problem).
+    "method": ResourceType("method", (SUPPORT_GUIDE_TYPE,), "Research protocol", False, True, 1, True),
+    "guidance": ResourceType("guidance", (SUPPORT_GUIDE_TYPE,), "Technical guidance", False, True, 1, True),
 }
 DEFAULT_RESOURCE_KINDS = ("publication",)
 CONTEXTUAL_MIN_TEXT = 0.15  # same bar R1 uses for a "similar text" reason
@@ -114,6 +131,9 @@ def enabled_kinds(value: str | None = None) -> tuple[str, ...]:
 
 
 def kind_for_object_type(object_type: str) -> str | None:
+    """Kind for a one-to-one object type. Knowledge-base articles need their metadata: see kind_for_row."""
+    if object_type == SUPPORT_GUIDE_TYPE:
+        return None
     for kind, rtype in RESOURCE_TYPES.items():
         if object_type in rtype.object_types:
             return kind
@@ -121,7 +141,49 @@ def kind_for_object_type(object_type: str) -> str | None:
 
 
 def object_types_for(kinds: Iterable[str]) -> list[str]:
-    return [o for k in kinds for o in RESOURCE_TYPES[k].object_types]
+    return list(dict.fromkeys(o for k in kinds for o in RESOURCE_TYPES[k].object_types))
+
+
+def support_guide_problem(metadata: dict[str, Any], today: str | None = None) -> str | None:
+    """Why a knowledge-base article may not be recommended (None: eligible).
+
+    Mirrors the knowledge base's own governance: lifecycle ``published`` (so the legacy guides, which
+    are in ``review``, stay out), a verified state with a verification date, not superseded, review
+    not overdue, integrity ``ready`` or ``review``, and a research-relevant article type.
+    WordPress applies the same rule live at render time.
+    """
+    guide = metadata.get("support_guide")
+    if not isinstance(guide, dict) or guide.get("schema") != SUPPORT_GUIDE_SCHEMA:
+        return "guide_no_governance"
+    if guide.get("lifecycle") != "published":
+        return "guide_not_published_lifecycle"
+    if guide.get("verification_state") not in SUPPORT_GUIDE_VERIFIED or not guide.get("last_verified_at"):
+        return "guide_not_verified"
+    if guide.get("superseded") is not False:
+        return "guide_superseded"
+    next_review = str(guide.get("next_review_at") or "")
+    if next_review and next_review < (today or time.strftime("%Y-%m-%d", time.gmtime())):
+        return "guide_review_overdue"
+    if guide.get("integrity_state") not in SUPPORT_GUIDE_INTEGRITY:
+        return "guide_integrity"
+    if guide.get("kind") not in ("method", "guidance") or guide.get("kind") != support_guide_kind(guide.get("article_types")):
+        return "guide_type_not_research"
+    return None
+
+
+def support_guide_kind(article_types: Any) -> str | None:
+    """A protocol is a method; otherwise the first research-relevant guide type is guidance."""
+    types = [t for t in article_types if isinstance(t, str)] if isinstance(article_types, list) else []
+    if "research-protocol" in types:
+        return "method"
+    return "guidance" if any(SUPPORT_GUIDE_KINDS.get(t) == "guidance" for t in types) else None
+
+
+def kind_for_row(object_type: str, metadata: dict[str, Any]) -> str | None:
+    if object_type == SUPPORT_GUIDE_TYPE:
+        guide = metadata.get("support_guide") if isinstance(metadata.get("support_guide"), dict) else {}
+        return support_guide_kind(guide.get("article_types"))
+    return kind_for_object_type(object_type)
 
 
 def clean_text(value: Any) -> str:
@@ -255,10 +317,16 @@ def _eligible(row: dict[str, Any], kinds: Iterable[str] = DEFAULT_RESOURCE_KINDS
     if row.get("visibility") != "public" or row.get("publication_status") != "published":
         return "not_public"
     object_type = str(row.get("object_type") or "")
-    kind = kind_for_object_type(object_type)
+    metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    kind = kind_for_row(object_type, metadata)
+    if object_type == SUPPORT_GUIDE_TYPE and kind is None:
+        return "guide_type_not_research" if {"method", "guidance"} & set(kinds) else "type_not_enabled"
     if kind not in set(kinds):
         return "not_publication" if kind is None or kind == "publication" else "type_not_enabled"
-    metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    if kind in ("method", "guidance"):
+        problem = support_guide_problem(metadata)
+        if problem:
+            return problem
     record_id = str(row.get("record_id") or "")
     url = str(row.get("canonical_url") or "")
     if kind == "research_article":
@@ -302,9 +370,9 @@ def build_index(rows: Iterable[dict[str, Any]], fingerprint: str = "",
             continue
         record_id = str(row["record_id"])
         title = clean_text(row.get("title"))
-        kind = kind_for_object_type(str(row.get("object_type"))) or "publication"
-        field_name, series = _taxonomy(row)
         metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        kind = kind_for_row(str(row.get("object_type")), metadata) or "publication"
+        field_name, series = _taxonomy(row)
         if kind == "research_article":
             field_name, series = "", ""  # Hub areas are not the publication taxonomy; never credited as series/field
         tag_display = [clean_text(t) for t in (row.get("tags") or []) if clean_text(t)]

@@ -1927,6 +1927,10 @@ final class SC_Library_Python_Backend {
                 ];
             }
         }
+        if (class_exists('SC_Library_Publication_Recommendations', false) && SC_Library_Publication_Recommendations::GUIDE_TYPE === $post->post_type) {
+            // SC-DISCOVERY-01 R3: the knowledge base's governance facts, rechecked by the scoring core.
+            $metadata['support_guide'] = SC_Library_Publication_Recommendations::support_guide_record($post);
+        }
         return $metadata;
     }
 

@@ -20,7 +20,7 @@ final class WP_Error {}
 function add_action( ...$a ) { return true; }
 function add_filter( $hook, $cb, ...$a ) { $GLOBALS['fx']['filters'][ $hook ] = $cb; return true; }
 function add_shortcode( ...$a ) { return true; }
-function apply_filters( $hook, $value, ...$args ) { return $value; }
+function apply_filters( $hook, $value, ...$args ) { return array_key_exists( $hook, $GLOBALS['fx']['override'] ?? array() ) ? $GLOBALS['fx']['override'][ $hook ] : $value; }
 function is_wp_error( $v ) { return $v instanceof WP_Error; }
 function sanitize_title( $v ) { return strtolower( trim( preg_replace( '/[^A-Za-z0-9]+/', '-', (string) $v ), '-' ) ); }
 function sanitize_text_field( $v ) { return trim( strip_tags( (string) $v ) ); }
@@ -63,11 +63,24 @@ function update_option( $k, $v, $autoload = null ) { $GLOBALS['fx']['options'][ 
 function delete_option( $k ) { unset( $GLOBALS['fx']['options'][ $k ] ); return true; }
 function esc_url_raw( $v ) { return (string) $v; }
 function sanitize_html_class( $v ) { return preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $v ); }
+function sanitize_key( $v ) { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $v ) ); }
+function wp_get_post_terms( $id, $tax, $args = array() ) { return array_map( static function ( $t ) { return $t->slug; }, (array) ( $GLOBALS['fx']['terms'][ (int) $id ][ $tax ] ?? array() ) ); }
+function get_post_type( $id ) { $p = get_post( $id ); return $p ? $p->post_type : false; }
+function get_posts( $q ) { $ids = array(); foreach ( $GLOBALS['fx']['posts'] as $p ) { if ( $p->post_type === $q['post_type'] && $p->post_status === $q['post_status'] ) { $ids[] = $p->ID; } } sort( $ids ); return $ids; }
+function current_time( $type, $gmt = 0 ) { return gmdate( 'Y-m-d H:i:s', $GLOBALS['fx']['now'] ); }
+final class SC_Library_Python_Backend {
+	public static $synced = array(); public static $deleted = array(); public static $fail = array();
+	public static function configured() { return true; }
+	public static function record_id( $id, $type ) { return 'wordpress:1:' . $type . ':' . $id; }
+	public static function run_bulk_sync( array $ids, string $mode ) { self::$synced[] = $ids; return array( 'ok' => ! array_intersect( $ids, self::$fail ), 'failed_record_ids' => array_values( array_intersect( $ids, self::$fail ) ) ); }
+	public static function signed_request( $method, $path, $body ) { self::$deleted[] = $method . ' ' . $path; return array(); }
+}
 
 require $plugin . 'includes/class-sc-library-publication-recommendations.php';
 $R = 'SC_Library_Publication_Recommendations';
 
 $failures = 0;
+function wp_json_encode_stub( $v ) { return json_encode( $v ); }
 function check( $cond, $label ) { global $failures; if ( ! $cond ) { $failures++; echo "FAIL: $label\n"; } else { echo "ok   $label\n"; } }
 
 // Fixture corpus: field 1 "Natural Science" > series 10 "Chemistry", 11 "Physics"; field 2 "Sustainable Systems" > 20.
@@ -192,6 +205,89 @@ check( '' === $R::render( 100, array_merge( array_slice( $items, 0, 2 ), array_s
 // Fewer than one publication in cache -> nothing, even if resources are cached.
 $GLOBALS['fx']['meta'][102][ $R::CACHE_META ] = array( 'v' => 1, 'fetched' => time(), 'seed_modified' => '2026-05-01 00:00:00', 'seed_catalogue_mtime' => '2026-05-01 00:00:00', 'items' => array_slice( $resources, 1, 1 ) );
 check( array() === $R::items_for_post( 102 ), 'resources alone never form a block' );
+
+// ------------------------------------------------------------------
+// Owner decision 3: published, verified knowledge-base guides and protocols only.
+// ------------------------------------------------------------------
+$GLOBALS['fx']['override']['sc_library_discovery_resource_types'] = 'method,guidance';
+$GLOBALS['fx']['override']['sc_library_related_publications_enabled'] = true;
+check( array( 'method', 'guidance' ) === $R::enabled_resource_types() && $R::guides_enabled(), 'guide kinds can be enabled' );
+
+$g = $san->invoke( null, array( 'record_id' => 'wordpress:1:sc_support_article:400', 'resource_type' => 'method', 'source_updated_at' => '2026-05-01T00:00:00Z',
+	'reasons' => array( array( 'code' => 'same_field' ), array( 'code' => 'similar_text', 'terms' => array( 'sampling' ) ) ) ) );
+check( 'method' === $g['kind'] && 400 === $g['post_id'] && array( 'similar_text' ) === array_column( $g['reasons'], 'code' ), 'guide item accepted; field reason dropped' );
+check( null === $san->invoke( null, array( 'record_id' => 'wordpress:1:post:101', 'resource_type' => 'guidance', 'reasons' => array() ) )
+	&& null === $san->invoke( null, array( 'record_id' => 'wordpress:1:sc_foundation_doc:300', 'resource_type' => 'method', 'reasons' => array() ) )
+	&& null === $san->invoke( null, array( 'record_id' => 'wordpress:1:sc_support_article:400', 'reasons' => array() ) ), 'guide labels must match a knowledge-base identifier' );
+
+$type = static function ( $slug ) { return new WP_Term( array( 'term_id' => crc32( $slug ), 'name' => $slug, 'slug' => $slug, 'taxonomy' => 'scfs_article_type' ) ); };
+$verified = array( '_scfs_content_lifecycle' => 'published', '_scfs_content_verification_state' => 'verified', '_scfs_content_last_verified_at' => '2026-11-20',
+	'_scfs_content_next_review_at' => '2099-01-01', '_scfs_integrity_state' => 'ready' );
+$guide = static function ( $id, $title, array $types, array $meta = array(), array $post = array() ) use ( $type, $verified ) {
+	$GLOBALS['fx']['posts'][ $id ] = new WP_Post( array_merge( array( 'ID' => $id, 'post_type' => 'sc_support_article', 'post_name' => 'support/guides/g' . $id, 'post_title' => $title ), $post ) );
+	$GLOBALS['fx']['terms'][ $id ] = array( 'scfs_article_type' => array_map( $type, $types ), 'post_tag' => array() );
+	$GLOBALS['fx']['meta'][ $id ]  = array_merge( $verified, $meta );
+};
+$guide( 400, 'Soil Sampling Protocol', array( 'research-protocol' ) );
+$guide( 401, 'Running Soil Notebooks', array( 'how-to', 'troubleshooting' ) );
+$guide( 402, 'Legacy Soil Guide', array( 'how-to' ), array( '_scfs_content_lifecycle' => 'review' ) );
+$guide( 403, 'Unverified Protocol', array( 'research-protocol' ), array( '_scfs_content_verification_state' => 'not_verified' ) );
+$guide( 404, 'Retyped Guide', array( 'how-to' ) ); // cached as a protocol, now a how-to guide
+$guide( 405, 'Second Protocol', array( 'research-protocol' ) ); // over the cap of 1
+$guide( 406, 'Overdue Protocol', array( 'research-protocol' ), array( '_scfs_content_next_review_at' => '2020-01-01' ) );
+$guide( 407, 'Superseded Protocol', array( 'research-protocol' ), array( '_scfs_content_superseded_by_id' => 999 ) );
+$guide( 408, 'Blocked Protocol', array( 'research-protocol' ), array( '_scfs_integrity_state' => 'blocked' ) );
+$guide( 409, 'Soil FAQ', array( 'faq', 'troubleshooting' ) );
+$guide( 410, 'Undated Verification', array( 'how-to' ), array( '_scfs_content_last_verified_at' => '' ) );
+$guide( 411, 'Noindex Guide', array( 'how-to' ), array( 'rank_math_robots' => array( 'noindex' ) ) );
+$guide( 412, 'Draft Protocol', array( 'research-protocol' ), array(), array( 'post_status' => 'draft' ) );
+
+check( 'method' === $R::support_guide_kind( get_post( 400 ) ) && 'guidance' === $R::support_guide_kind( get_post( 401 ) ), 'protocol is a method; how-to is guidance' );
+$why = array();
+foreach ( array( 402, 403, 406, 407, 408, 409, 410 ) as $id ) {
+	$why[ $id ] = $R::support_guide_problem( $R::support_guide_record( get_post( $id ) ) );
+}
+check( array( 402 => 'guide_not_published_lifecycle', 403 => 'guide_not_verified', 406 => 'guide_review_overdue', 407 => 'guide_superseded',
+	408 => 'guide_integrity', 409 => 'guide_type_not_research', 410 => 'guide_not_verified' ) === $why, 'each governance safeguard excludes: ' . wp_json_encode_stub( $why ) );
+check( null === $R::support_guide_kind( get_post( 412 ) ), 'unpublished guide is never eligible' );
+$rec = $R::support_guide_record( get_post( 400 ) );
+check( 'sc-library-support-guide/1.0' === $rec['schema'] && false === $rec['superseded'] && array( 'research-protocol' ) === $rec['article_types'] && 'method' === $rec['kind'], 'catalogue record carries the governance facts' );
+
+$gtext = array( array( 'code' => 'similar_text', 'terms' => array( 'sampling' ) ) );
+$gitem = static function ( $kind, $id ) use ( $gtext ) { return array( 'kind' => $kind, 'post_id' => $id, 'catalogue_mtime' => '2026-05-01 00:00:00', 'reasons' => $gtext ); };
+$gpubs = array_map( static function ( $id ) { return array( 'post_id' => $id, 'score' => .3, 'catalogue_mtime' => '2026-05-01 00:00:00', 'reasons' => array( array( 'code' => 'same_field' ) ) ); }, array( 100, 101, 107 ) );
+$GLOBALS['fx']['meta'][103][ $R::CACHE_META ] = array(
+	'v' => 1, 'fetched' => time(), 'seed_modified' => '2026-05-01 00:00:00', 'seed_catalogue_mtime' => '2026-05-01 00:00:00',
+	'items' => array_merge( $gpubs, array( $gitem( 'method', 403 ), $gitem( 'method', 404 ), $gitem( 'guidance', 402 ), $gitem( 'method', 400 ), $gitem( 'method', 405 ),
+		$gitem( 'guidance', 411 ), $gitem( 'guidance', 401 ), $resources[1] ) ),
+);
+$items = $R::items_for_post( 103 );
+$res   = array_values( array_filter( $items, static function ( $i ) { return isset( $i['kind'] ); } ) );
+check( array( 400, 401 ) === array_column( $res, 'post_id' ), 'only live-verified guides within caps; foundation off by flag: ' . implode( ',', array_column( $res, 'post_id' ) ) );
+check( array( 'Research protocol', 'Technical guidance' ) === array_column( $res, 'label' ), 'protocols and guidance labelled distinctly' );
+check( 'https://example.test/support/guides/g400/' === $res[0]['url'], 'guide links to its live permalink' );
+$html = $R::render( 103, $items );
+check( 3 === $R::publication_count( $items ) && false !== strpos( $html, 'sc-related-publications__item--method' ) && false !== strpos( $html, '>Research protocol<' ) && false !== strpos( $html, '>Technical guidance<' ), 'guides render in the resources list with their type' );
+
+// Catalogue sweep: only eligible guides reach the catalogue (legacy and unverified stay out of search too).
+$dry = $R::sweep_support_guides( false );
+check( false === $dry['applied'] && 4 === $dry['eligible'] && array( 'method' => 2, 'guidance' => 2 ) === $dry['by_kind'] && array() === SC_Library_Python_Backend::$synced, 'dry run reports and changes nothing: ' . wp_json_encode_stub( $dry ) );
+check( 1 === $dry['excluded']['guide_not_published_lifecycle'] && 2 === $dry['excluded']['guide_not_verified'] && 1 === $dry['excluded']['not_public'], 'dry run counts exclusions by reason' );
+$GLOBALS['fx']['options'][ $R::GUIDE_OPTION ] = array( 'v' => 1, 'ids' => array( 402, 400 ), 'swept_gmt' => '2026-06-01 00:00:00' );
+SC_Library_Python_Backend::$fail = array( 405 );
+$run = $R::sweep_support_guides( true );
+check( array( array( 401, 404, 405 ) ) === SC_Library_Python_Backend::$synced, 'upserts new eligible guides only (unchanged ones skipped): ' . wp_json_encode_stub( SC_Library_Python_Backend::$synced ) );
+check( array( 'DELETE /v1/records/wordpress:1:sc_support_article:402' ) === SC_Library_Python_Backend::$deleted, 'guide that stopped qualifying is removed from the catalogue' );
+check( array( 400, 401, 404 ) === $GLOBALS['fx']['options'][ $R::GUIDE_OPTION ]['ids'] && '2026-06-01 00:00:00' === $GLOBALS['fx']['options'][ $R::GUIDE_OPTION ]['swept_gmt'] && 1 === $run['failed'], 'failed upsert retried next sweep' );
+SC_Library_Python_Backend::$fail = array(); SC_Library_Python_Backend::$synced = array(); SC_Library_Python_Backend::$deleted = array();
+$GLOBALS['fx']['override']['sc_library_discovery_resource_types'] = '';
+$off = $R::sweep_support_guides( true );
+check( 0 === $off['eligible'] && 3 === count( SC_Library_Python_Backend::$deleted ) && array() === $GLOBALS['fx']['options'][ $R::GUIDE_OPTION ]['ids'], 'with the flag removed, a sweep removes every catalogued guide (rollback)' );
+$GLOBALS['fx']['scheduled'] = array();
+$R::guide_meta_changed( 1, 400, '_scfs_content_verification_state' );
+$R::guide_meta_changed( 1, 400, '_edit_lock' );
+$R::guide_meta_changed( 1, 100, '_scfs_content_verification_state' );
+check( 1 === count( $GLOBALS['fx']['scheduled'] ), 'only governance changes on guides trigger a sweep' );
 
 if ( $failures ) { echo "$failures failure(s)\n"; exit( 1 ); }
 echo "all checks passed\n";

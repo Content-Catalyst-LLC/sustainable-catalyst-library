@@ -604,12 +604,12 @@ b176c0860ba98d2b9230665718883e15232dde82157bad107a4ecefd4e12f40e  ./includes/cla
 01df7cc01ee9a43e3e0b3632a3d77222b81648c9cb0b8dac9cbc90ed3eb366ab  ./includes/class-sc-library-public-interface-assets.php
 91c78f6eb1699fce8dfe64434b3683867d1bcc0a70e5bdbb2df41beed6a125a2  ./includes/class-sc-library-public-library-network.php
 f144a61662986d17cbb361be1f0c4cfc4a028909dbf86432c2e8b92b8ada2e23  ./includes/class-sc-library-public-routing-bridge.php
-5615ec6f0b784d9b896cdae08f884d48cae2cbff5ac590727dbb9fdf650db875  ./includes/class-sc-library-publication-recommendations.php
+1c383da65aa57d50445e06c49f89dcd03a96e40b3446b0f5854632ff18d6fdd2  ./includes/class-sc-library-publication-recommendations.php
 e910c4871d9ef6c595e84b75688da97d1768f9ec0243fff572c669715b2cf2c3  ./includes/class-sc-library-publication-visualizations.php
 e1f3be5f9bca4265a487dd8e79f23874360f1e405034a4f24dbb03b2861c8b08  ./includes/class-sc-library-publications-directory.php
 0d2f6bdb06e55d36a95ee7576aff756cc57ab13615c08cc14888595fff6843f0  ./includes/class-sc-library-publications-research-graph.php
 7848caa5381f54f6c6f6168387cfd54bfa7c2e394df5d5c2e7cc608e104242a6  ./includes/class-sc-library-publications.php
-c39f522aa4cd6878cf20382e09744d0bc32ce8fca74a79181aecca79029de03a  ./includes/class-sc-library-python-backend.php
+9cfcfee0a28b045d33bc9cbea5d33f019078b85f6d030c5d45f105fd2e2b11f5  ./includes/class-sc-library-python-backend.php
 1bd4e6c1ace9839bf0a2723236838a52fe40cd13aa426556fdc55af74d0a63b2  ./includes/class-sc-library-python-operations.php
 3e7f99323652f8707ebcb4cbf7d64dc96020c300899762143263d5b37a113898  ./includes/class-sc-library-reading-notebook-annotations.php
 3d9beb781827f53364efa9de989b7f2ae32ba25bbf22e3f3962be190c16848da  ./includes/class-sc-library-relationships.php

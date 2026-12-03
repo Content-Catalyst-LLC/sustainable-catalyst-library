@@ -56,6 +56,57 @@ def full_rows():
     return rows
 
 
+def guide(doc_id, title, body, article_types=("research-protocol",), **gov):
+    governance = {
+        "schema": "sc-library-support-guide/1.0",
+        "lifecycle": "published",
+        "verification_state": "verified",
+        "last_verified_at": "2026-11-20",
+        "next_review_at": "2099-01-01",
+        "superseded": False,
+        "integrity_state": "ready",
+        "article_types": list(article_types),
+    }
+    governance.update(gov)
+    governance.setdefault("kind", pr.support_guide_kind(governance["article_types"]))
+    return {
+        "record_id": f"wordpress:1:sc_support_article:{doc_id}",
+        "object_type": "sc_support_article",
+        "title": title,
+        "canonical_url": f"https://sustainablecatalyst.com/support/guides/g{doc_id}/",
+        "abstract": body,
+        "body_text": body * 3,
+        "visibility": "public",
+        "publication_status": "published",
+        "published_at": "2025-01-01T00:00:00Z",
+        "source_updated_at": "2026-11-01T00:00:00Z",
+        "topics": [],
+        "tags": [],
+        "metadata": {"wordpress_post_type": "sc_support_article", "wordpress_noindex": False,
+                     "wordpress_password_protected": False, "support_guide": governance},
+    }
+
+
+def guide_rows():
+    soil = BODY["soil"] + " " + REPRO
+    return corpus() + [
+        guide(801, "Soil Sampling Protocol", soil),
+        guide(802, "Running Soil Notebooks", soil, ("how-to",)),
+        guide(803, "Legacy Soil Guide", soil, lifecycle="review"),  # the 96 legacy guides (D5)
+        guide(804, "Unverified Soil Protocol", soil, verification_state="not_verified"),
+        guide(805, "Undated Verification", soil, last_verified_at=""),
+        guide(806, "Superseded Soil Protocol", soil, superseded=True),
+        guide(807, "Overdue Soil Protocol", soil, next_review_at="2020-01-01"),
+        guide(808, "Blocked Soil Protocol", soil, integrity_state="blocked"),
+        guide(809, "Soil Troubleshooting", soil, ("troubleshooting",)),
+        guide(810, "Soil FAQ", soil, ("faq", "release-note")),
+        guide(811, "Mislabelled Soil Guide", soil, ("how-to",), kind="method"),
+        guide(812, "Charter How-to", CHARTER, ("how-to",)),
+        guide(813, "Limited Soil Protocol", soil, verification_state="verified_with_limitations"),
+        guide(814, "Ungoverned Soil Guide", soil, schema="other"),
+    ]
+
+
 def kinds_of(result):
     return [r.get("resource_type", "publication") for r in result["results"]]
 
@@ -64,14 +115,15 @@ class ResourceTypeRegistry(unittest.TestCase):
     def test_default_is_publications_only_and_unknown_kinds_are_ignored(self):
         self.assertEqual(pr.enabled_kinds(""), ("publication",))
         self.assertEqual(pr.enabled_kinds("foundation, nonsense"), ("publication", "foundation"))
-        # Knowledge-base kinds are defined but unavailable until the owner's decision is final.
-        self.assertEqual(pr.enabled_kinds("method,guidance"), ("publication",))
+        self.assertEqual(pr.enabled_kinds("method,guidance"), ("publication", "method", "guidance"))
 
     def test_labels_distinguish_every_type(self):
         labels = {k: t.label for k, t in pr.RESOURCE_TYPES.items()}
         self.assertEqual(len(set(labels.values())), len(labels))
         self.assertEqual(labels["foundation"], "Foundation document")
         self.assertEqual(labels["research_article"], "Research Hub article")
+        self.assertEqual(labels["method"], "Research protocol")
+        self.assertEqual(labels["guidance"], "Technical guidance")
 
 
 class DefaultIsR1(unittest.TestCase):
@@ -236,6 +288,67 @@ class ResearchHubInScoring(unittest.TestCase):
         ready = pr.readiness(self.index)
         self.assertEqual(ready["resource_types"]["research_article"]["eligible"], 3)
         self.assertEqual(ready["eligible_publications"], sum(1 for p in self.index.publications.values() if p.kind == "publication"))
+
+
+class KnowledgeBaseGuides(unittest.TestCase):
+    """Owner decision 3: published, verified guides and protocols only."""
+
+    def setUp(self):
+        self.index = pr.build_index(guide_rows(), "t", pr.enabled_kinds("method,guidance"))
+
+    def test_only_published_verified_research_guides_are_eligible(self):
+        eligible = {rid for rid, p in self.index.publications.items() if p.kind in ("method", "guidance")}
+        self.assertEqual(eligible, {f"wordpress:1:sc_support_article:{i}" for i in (801, 802, 812, 813)})
+        self.assertEqual(self.index.publications["wordpress:1:sc_support_article:801"].kind, "method")
+        self.assertEqual(self.index.publications["wordpress:1:sc_support_article:802"].kind, "guidance")
+        for reason in ("guide_not_published_lifecycle", "guide_not_verified", "guide_superseded",
+                       "guide_review_overdue", "guide_integrity", "guide_type_not_research", "guide_no_governance"):
+            self.assertGreaterEqual(self.index.excluded[reason], 1, reason)
+        self.assertEqual(self.index.excluded["guide_not_verified"], 2)  # not verified; verified without a date
+        self.assertEqual(self.index.excluded["guide_type_not_research"], 3)  # troubleshooting, FAQ, mislabelled
+
+    def test_off_by_default_and_publication_lists_unchanged(self):
+        plain = pr.build_index(corpus(), "a")
+        default = pr.build_index(guide_rows(), "b")
+        self.assertEqual(set(default.publications), set(plain.publications))
+        for rid in plain.publications:
+            base = [r["record_id"] for r in pr.related(plain, rid)["results"]]
+            self.assertEqual([r["record_id"] for r in pr.related(default, rid)["results"]], base)
+            typed = [r["record_id"] for r in pr.related(self.index, rid)["results"] if "resource_type" not in r]
+            self.assertEqual(typed, base, rid)
+
+    def test_guides_appear_contextually_labelled_and_capped(self):
+        res = pr.related(self.index, "wordpress:1:post:1")
+        kinds = kinds_of(res)
+        self.assertEqual(kinds.count("method"), 1)
+        self.assertEqual(kinds.count("guidance"), 1)
+        self.assertEqual(kinds, sorted(kinds, key=lambda k: k != "publication"))
+        labels = {r["resource_type"]: r["resource_label"] for r in res["results"] if "resource_type" in r}
+        self.assertEqual(labels, {"method": "Research protocol", "guidance": "Technical guidance"})
+        for r in res["results"]:
+            if "resource_type" in r:
+                self.assertTrue(r["reasons"])
+                self.assertTrue(all(x["code"] in ("shared_tags", "similar_text") for x in r["reasons"]))
+        for rid in [r for r, p in self.index.publications.items() if p.kind == "publication"]:
+            titles = [r["title"] for r in pr.related(self.index, rid)["results"]]
+            self.assertNotIn("Charter How-to", titles)  # verified, but unrelated: never shown
+
+    def test_guides_never_seed_and_manifest_stays_publications_only(self):
+        self.assertEqual(pr.related(self.index, "wordpress:1:sc_support_article:801")["state"], "not_a_seed_type")
+        self.assertTrue(all(isinstance(row[0], int) for row in pr.manifest(self.index)["publications"]))
+
+    def test_kind_mapping(self):
+        self.assertEqual(pr.support_guide_kind(["how-to", "research-protocol"]), "method")
+        self.assertEqual(pr.support_guide_kind(["troubleshooting", "reference"]), "guidance")
+        self.assertIsNone(pr.support_guide_kind(["troubleshooting", "faq", "known-issue", "release-note"]))
+        self.assertIsNone(pr.support_guide_kind("how-to"))
+        self.assertIsNone(pr.kind_for_object_type("sc_support_article"))
+        self.assertEqual(pr.object_types_for(("publication", "method", "guidance")), ["post", "sc_support_article"])
+
+    def test_review_date_is_checked_against_today(self):
+        g = guide(1, "x", "y", next_review_at="2026-12-01")["metadata"]
+        self.assertEqual(pr.support_guide_problem(g, today="2026-12-02"), "guide_review_overdue")
+        self.assertIsNone(pr.support_guide_problem(g, today="2026-12-01"))
 
 
 if __name__ == "__main__":

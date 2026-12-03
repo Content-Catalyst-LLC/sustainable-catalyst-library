@@ -48,12 +48,33 @@ final class SC_Library_Publication_Recommendations {
 	public const STYLE_HANDLE   = 'sc-library-related-publications';
 	private const REASON_CODES  = array( 'shared_tags', 'same_series', 'same_field', 'similar_text' );
 	/** R3 resource kinds this class can render, with the per-block cap. */
-	public const RESOURCE_CAPS  = array( 'foundation' => 1, 'research_article' => 2 );
+	public const RESOURCE_CAPS  = array( 'foundation' => 1, 'research_article' => 2, 'method' => 1, 'guidance' => 1 );
 	public const HUB_OPTION     = 'sc_library_research_hub_listed_v1';
 	public const HUB_HOOK       = 'sc_library_research_hub_listed_refresh';
 	public const HUB_MAX_AGE    = 2 * DAY_IN_SECONDS;
 	public const HUB_MAX        = 200;
 	private const SLUG_RE       = '[a-z0-9]+(?:-[a-z0-9]+)*';
+	/** R3 owner decision 3: published, verified knowledge-base guides and protocols only. */
+	public const GUIDE_TYPE      = 'sc_support_article';
+	public const GUIDE_SCHEMA    = 'sc-library-support-guide/1.0';
+	public const GUIDE_OPTION    = 'sc_library_support_guides_v1';
+	public const GUIDE_HOOK      = 'sc_library_support_guides_sweep';
+	public const GUIDE_KINDS     = array(
+		'research-protocol'   => 'method',
+		'how-to'              => 'guidance',
+		'getting-started'     => 'guidance',
+		'reference'           => 'guidance',
+		'developer-reference' => 'guidance',
+		'overview'            => 'guidance',
+	);
+	private const GUIDE_META     = array(
+		'_scfs_content_lifecycle',
+		'_scfs_content_verification_state',
+		'_scfs_content_last_verified_at',
+		'_scfs_content_next_review_at',
+		'_scfs_content_superseded_by_id',
+		'_scfs_integrity_state',
+	);
 
 	/** @var array<int,array<string,mixed>> */
 	private static $taxonomy_cache = array();
@@ -65,6 +86,14 @@ final class SC_Library_Publication_Recommendations {
 		add_action( self::FETCH_HOOK, array( __CLASS__, 'fetch_and_cache' ) );
 		add_action( self::PREFILL_HOOK, array( __CLASS__, 'prefill' ) );
 		add_action( self::HUB_HOOK, array( __CLASS__, 'refresh_hub_listing' ) );
+		add_action( self::GUIDE_HOOK, array( __CLASS__, 'sweep_support_guides' ) );
+		add_action( self::GUIDE_HOOK . '_once', array( __CLASS__, 'sweep_support_guides' ) );
+		if ( self::guides_enabled() ) {
+			add_action( 'save_post_' . self::GUIDE_TYPE, array( __CLASS__, 'schedule_guide_sweep' ) );
+			foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $hook ) {
+				add_action( $hook, array( __CLASS__, 'guide_meta_changed' ), 10, 3 );
+			}
+		}
 		add_action( 'init', array( __CLASS__, 'sync_schedule' ) );
 		add_shortcode( 'sc_related_publications', array( __CLASS__, 'shortcode' ) );
 		if ( self::enabled() ) {
@@ -127,6 +156,17 @@ final class SC_Library_Publication_Recommendations {
 		} elseif ( ! $hub_wanted && $hub_scheduled ) {
 			wp_clear_scheduled_hook( self::HUB_HOOK );
 		}
+		$guides_scheduled = wp_next_scheduled( self::GUIDE_HOOK );
+		if ( self::guides_enabled() && ! $guides_scheduled ) {
+			wp_schedule_event( time() + MINUTE_IN_SECONDS, 'daily', self::GUIDE_HOOK );
+		} elseif ( ! self::guides_enabled() && $guides_scheduled ) {
+			wp_clear_scheduled_hook( self::GUIDE_HOOK );
+		}
+	}
+
+	/** Knowledge-base guides or protocols are enabled for discovery. */
+	public static function guides_enabled(): bool {
+		return self::enabled() && (bool) array_intersect( array( 'method', 'guidance' ), self::enabled_resource_types() );
 	}
 
 	// ------------------------------------------------------------------
@@ -346,6 +386,8 @@ final class SC_Library_Publication_Recommendations {
 			$resource = array();
 		} elseif ( 'foundation' === $type && preg_match( '/^wordpress:\d+:sc_foundation_doc:(\d+)$/', $record_id, $m ) ) {
 			$resource = array( 'kind' => 'foundation' );
+		} elseif ( in_array( $type, array( 'method', 'guidance' ), true ) && preg_match( '/^wordpress:\d+:' . self::GUIDE_TYPE . ':(\d+)$/', $record_id, $m ) ) {
+			$resource = array( 'kind' => $type );
 		} elseif ( 'research_article' === $type && preg_match( '/^research-hub:article:(' . self::SLUG_RE . ')$/D', $record_id, $hub ) && strlen( $hub[1] ) <= 150
 			&& ( $row['research_slug'] ?? '' ) === $hub[1] ) {
 			$m        = array( $record_id, 0 );
@@ -509,8 +551,8 @@ final class SC_Library_Publication_Recommendations {
 		}
 		$foundation_ids = array();
 		foreach ( $resources as $item ) {
-			if ( 'foundation' === $item['kind'] ) {
-				$foundation_ids[] = (int) $item['post_id'];
+			if ( 'research_article' !== $item['kind'] ) {
+				$foundation_ids[] = (int) $item['post_id']; // foundation documents and guides are WordPress posts
 			}
 		}
 		_prime_post_caches( array_merge( $ids, $foundation_ids ), true, true ); // posts, their terms and meta: one query each
@@ -612,6 +654,18 @@ final class SC_Library_Publication_Recommendations {
 				$url   = (string) get_permalink( $post );
 				$title = html_entity_decode( wp_strip_all_tags( get_the_title( $post ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 				$label = __( 'Foundation document', 'sustainable-catalyst-library' );
+				$tags  = self::tag_map( (int) $post->ID );
+				$other_mtime = (string) ( $item['catalogue_mtime'] ?? '' );
+				$text_fresh  = $seed_fresh && '' !== $other_mtime && (string) $post->post_modified_gmt <= $other_mtime;
+			} elseif ( 'method' === $kind || 'guidance' === $kind ) {
+				$post = get_post( (int) $item['post_id'] );
+				// The knowledge base is the authority: re-check verification, lifecycle and type now.
+				if ( ! self::publicly_linkable( $post, (int) $seed->ID, self::GUIDE_TYPE ) || self::support_guide_kind( $post ) !== $kind ) {
+					continue;
+				}
+				$url   = (string) get_permalink( $post );
+				$title = html_entity_decode( wp_strip_all_tags( get_the_title( $post ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				$label = 'method' === $kind ? __( 'Research protocol', 'sustainable-catalyst-library' ) : __( 'Technical guidance', 'sustainable-catalyst-library' );
 				$tags  = self::tag_map( (int) $post->ID );
 				$other_mtime = (string) ( $item['catalogue_mtime'] ?? '' );
 				$text_fresh  = $seed_fresh && '' !== $other_mtime && (string) $post->post_modified_gmt <= $other_mtime;
@@ -727,6 +781,177 @@ final class SC_Library_Publication_Recommendations {
 		}
 		update_option( self::HUB_OPTION, array( 'v' => 1, 'checked' => time(), 'items' => $items ), false );
 		return array( 'ok' => true, 'state' => 'refreshed', 'listed' => count( $items ) );
+	}
+
+	// ------------------------------------------------------------------
+	// Knowledge-base guides and protocols (R3, owner decision 3). The knowledge base's own
+	// governance is the authority; only published, verified, research-relevant guides qualify.
+	// ------------------------------------------------------------------
+
+	/** @return array<string,mixed> the governance facts the catalogue and the scoring core use. */
+	public static function support_guide_record( WP_Post $post ): array {
+		$id    = (int) $post->ID;
+		$types = wp_get_post_terms( $id, 'scfs_article_type', array( 'fields' => 'slugs' ) );
+		$types = is_array( $types ) ? array_values( array_map( 'strval', $types ) ) : array();
+		$date  = static function ( string $key ) use ( $id ): string {
+			$v = (string) get_post_meta( $id, $key, true );
+			return preg_match( '/^\d{4}-\d{2}-\d{2}$/', $v ) ? $v : '';
+		};
+		$record = array(
+			'schema'             => self::GUIDE_SCHEMA,
+			'lifecycle'          => sanitize_key( (string) get_post_meta( $id, '_scfs_content_lifecycle', true ) ),
+			'verification_state' => sanitize_key( (string) get_post_meta( $id, '_scfs_content_verification_state', true ) ),
+			'last_verified_at'   => $date( '_scfs_content_last_verified_at' ),
+			'next_review_at'     => $date( '_scfs_content_next_review_at' ),
+			'superseded'         => absint( get_post_meta( $id, '_scfs_content_superseded_by_id', true ) ) > 0
+				|| 'superseded' === (string) get_post_meta( $id, '_scfs_content_verification_state', true ),
+			'integrity_state'    => sanitize_key( (string) get_post_meta( $id, '_scfs_integrity_state', true ) ),
+			'article_types'      => $types,
+		);
+		$record['kind'] = self::guide_kind_for_types( $types );
+		return $record;
+	}
+
+	/** A protocol is a method; otherwise any research-relevant guide type is guidance. */
+	public static function guide_kind_for_types( array $types ): ?string {
+		if ( in_array( 'research-protocol', $types, true ) ) {
+			return 'method';
+		}
+		foreach ( $types as $type ) {
+			if ( 'guidance' === ( self::GUIDE_KINDS[ $type ] ?? '' ) ) {
+				return 'guidance';
+			}
+		}
+		return null;
+	}
+
+	/** Why a guide may not be recommended (null: eligible). Same rule as the backend's support_guide_problem. */
+	public static function support_guide_problem( array $g, ?string $today = null ): ?string {
+		if ( 'published' !== ( $g['lifecycle'] ?? '' ) ) {
+			return 'guide_not_published_lifecycle';
+		}
+		if ( ! in_array( $g['verification_state'] ?? '', array( 'verified', 'verified_with_limitations' ), true ) || '' === ( $g['last_verified_at'] ?? '' ) ) {
+			return 'guide_not_verified';
+		}
+		if ( false !== ( $g['superseded'] ?? null ) ) {
+			return 'guide_superseded';
+		}
+		$next = (string) ( $g['next_review_at'] ?? '' );
+		if ( '' !== $next && $next < ( $today ?? gmdate( 'Y-m-d' ) ) ) {
+			return 'guide_review_overdue';
+		}
+		if ( ! in_array( $g['integrity_state'] ?? '', array( 'ready', 'review' ), true ) ) {
+			return 'guide_integrity';
+		}
+		if ( null === ( $g['kind'] ?? null ) ) {
+			return 'guide_type_not_research';
+		}
+		return null;
+	}
+
+	/** Live kind ('method'|'guidance') of an eligible, published, public guide; null otherwise. */
+	public static function support_guide_kind( $post ): ?string {
+		if ( ! $post instanceof WP_Post || self::GUIDE_TYPE !== $post->post_type || 'publish' !== $post->post_status ) {
+			return null;
+		}
+		$record = self::support_guide_record( $post );
+		return null === self::support_guide_problem( $record ) ? $record['kind'] : null;
+	}
+
+	public static function schedule_guide_sweep(): void {
+		if ( ! wp_next_scheduled( self::GUIDE_HOOK . '_once' ) ) {
+			wp_schedule_single_event( time() + MINUTE_IN_SECONDS, self::GUIDE_HOOK . '_once' );
+		}
+	}
+
+	/** Governance or integrity changes are often saved without save_post; re-sweep when they change. */
+	public static function guide_meta_changed( $meta_id, $object_id, $meta_key ): void {
+		unset( $meta_id );
+		if ( in_array( (string) $meta_key, self::GUIDE_META, true ) && self::GUIDE_TYPE === get_post_type( (int) $object_id ) ) {
+			self::schedule_guide_sweep();
+		}
+	}
+
+	/**
+	 * Keep the catalogue's copy of the knowledge base to eligible guides only (so the legacy and
+	 * unverified guides stay out of search as well as out of recommendations). Upserts newly
+	 * eligible or edited guides, deletes guides that stopped qualifying. Fail-safe: render-time
+	 * revalidation already hides a guide the moment it stops qualifying.
+	 *
+	 * @return array<string,mixed>
+	 */
+	public static function sweep_support_guides( bool $apply = true ): array {
+		$state   = get_option( self::GUIDE_OPTION, array() );
+		$before  = is_array( $state['ids'] ?? null ) ? array_map( 'intval', $state['ids'] ) : array();
+		$since   = (string) ( $state['swept_gmt'] ?? '' );
+		$ids     = get_posts( array(
+			'post_type'      => self::GUIDE_TYPE,
+			'post_status'    => 'publish',
+			'posts_per_page' => -1,
+			'fields'         => 'ids',
+			'orderby'        => 'ID',
+			'order'          => 'ASC',
+			'no_found_rows'  => true,
+		) );
+		$kinds    = self::guides_enabled() ? self::enabled_resource_types() : array();
+		$eligible = array();
+		$excluded = array();
+		$by_kind  = array();
+		$changed  = array();
+		foreach ( array_chunk( array_map( 'intval', $ids ), 100 ) as $chunk ) {
+			_prime_post_caches( $chunk, true, true );
+			foreach ( $chunk as $id ) {
+				$post   = get_post( $id );
+				$record = self::support_guide_record( $post );
+				$reason = self::support_guide_problem( $record );
+				if ( null === $reason && ! self::publicly_linkable( $post, 0, self::GUIDE_TYPE ) ) {
+					$reason = 'not_public';
+				}
+				if ( null === $reason && ! in_array( $record['kind'], $kinds, true ) ) {
+					$reason = 'type_not_enabled';
+				}
+				if ( null !== $reason ) {
+					$excluded[ $reason ] = ( $excluded[ $reason ] ?? 0 ) + 1;
+					continue;
+				}
+				$eligible[]                 = $id;
+				$by_kind[ $record['kind'] ] = ( $by_kind[ $record['kind'] ] ?? 0 ) + 1;
+				if ( ! in_array( $id, $before, true ) || '' === $since || (string) $post->post_modified_gmt > $since ) {
+					$changed[] = $id;
+				}
+			}
+		}
+		$remove = array_values( array_diff( $before, $eligible ) );
+		$report = array(
+			'schema'    => 'sc-library-support-guides-sweep/1.0',
+			'applied'   => false,
+			'guides'    => count( $ids ),
+			'eligible'  => count( $eligible ),
+			'by_kind'   => $by_kind,
+			'excluded'  => $excluded,
+			'upsert'    => count( $changed ),
+			'remove'    => count( $remove ),
+		);
+		if ( ! $apply ) {
+			return $report;
+		}
+		if ( ! class_exists( 'SC_Library_Python_Backend' ) || ! SC_Library_Python_Backend::configured() ) {
+			return array( 'state' => 'backend_not_configured' ) + $report;
+		}
+		$summary = $changed ? SC_Library_Python_Backend::run_bulk_sync( $changed, 'support-guides' ) : array( 'ok' => true, 'failed_record_ids' => array() );
+		$failed  = array_map( 'intval', (array) ( $summary['failed_record_ids'] ?? array() ) );
+		foreach ( $remove as $id ) {
+			SC_Library_Python_Backend::signed_request( 'DELETE', '/v1/records/' . SC_Library_Python_Backend::record_id( $id, self::GUIDE_TYPE ), '' );
+		}
+		// A failed upsert is retried next sweep (kept out of the list and the watermark not advanced past it).
+		update_option( self::GUIDE_OPTION, array(
+			'v'         => 1,
+			'ids'       => array_values( array_diff( $eligible, $failed ) ),
+			'swept_gmt' => $failed ? $since : current_time( 'mysql', true ),
+		), false );
+		$report['applied'] = true;
+		$report['failed']  = count( $failed );
+		return $report;
 	}
 
 	/** Publications in a verified item list (other resource types never count toward MIN_ITEMS). */
@@ -906,7 +1131,20 @@ if ( defined( 'WP_CLI' ) && WP_CLI && ! class_exists( 'SC_Library_Publication_Re
 				'next_prefill'   => wp_next_scheduled( SC_Library_Publication_Recommendations::PREFILL_HOOK ),
 				'resource_types' => SC_Library_Publication_Recommendations::enabled_resource_types(),
 				'hub_listed'     => count( SC_Library_Publication_Recommendations::hub_listed() ),
+				'guides'         => SC_Library_Publication_Recommendations::guides_enabled() ? SC_Library_Publication_Recommendations::sweep_support_guides( false ) : 'disabled',
 			), JSON_PRETTY_PRINT ) );
+		}
+
+		/**
+		 * Report (default) or apply the knowledge-base guide catalogue sweep (R3, decision 3).
+		 *
+		 * [--apply]
+		 * : Upsert eligible guides to the catalogue and remove ones that no longer qualify.
+		 *
+		 * @subcommand guides-sync
+		 */
+		public function guides_sync( $args, $assoc ) {
+			WP_CLI::log( wp_json_encode( SC_Library_Publication_Recommendations::sweep_support_guides( ! empty( $assoc['apply'] ) ), JSON_PRETTY_PRINT ) );
 		}
 
 		/**
@@ -949,6 +1187,7 @@ if ( defined( 'WP_CLI' ) && WP_CLI && ! class_exists( 'SC_Library_Publication_Re
 			$deleted = delete_post_meta_by_key( SC_Library_Publication_Recommendations::CACHE_META ) ? 'all' : 0;
 			wp_clear_scheduled_hook( SC_Library_Publication_Recommendations::PREFILL_HOOK );
 			wp_clear_scheduled_hook( SC_Library_Publication_Recommendations::HUB_HOOK );
+			wp_clear_scheduled_hook( SC_Library_Publication_Recommendations::GUIDE_HOOK );
 			delete_option( SC_Library_Publication_Recommendations::HUB_OPTION );
 			wp_cache_flush();
 			WP_CLI::success( "deleted {$deleted} cache rows" );
