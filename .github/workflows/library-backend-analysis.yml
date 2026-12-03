@@ -1,0 +1,101 @@
+name: Library backend and shared analysis package
+
+# Backend-only Library changes had no CI (SC-DISCOVERY-01 reconciliation, 2026-12-03). This workflow covers the
+# Python backend and the shared sc-library-analysis package (SC-013) that Library and Workspace both run.
+
+on:
+  pull_request:
+    paths:
+      - 'library-backend/**'
+      - '.github/workflows/library-backend-analysis.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'library-backend/**'
+      - '.github/workflows/library-backend-analysis.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: sc-library-analysis on Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build and install the package as a wheel (not editable)
+        working-directory: library-backend/packages/sc-library-analysis
+        run: |
+          python -m pip install --disable-pip-version-check build pytest
+          python -m build --wheel --outdir dist .
+          python -m pip install --disable-pip-version-check dist/*.whl
+      - name: Package contract (stdlib only, no I/O, deterministic, safeguards, provenance)
+        working-directory: library-backend/packages/sc-library-analysis
+        # Run from a temporary directory so the tests use the installed wheel, not the source tree.
+        run: |
+          cp -r tests "$RUNNER_TEMP/pkg-tests" && cd "$RUNNER_TEMP/pkg-tests" && python -m pytest -q -p no:cacheprovider .
+
+  backend:
+    name: Library backend regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'   # the Library backend image (python:3.13-slim)
+      - name: Install (requirements.txt installs ./packages/sc-library-analysis)
+        working-directory: library-backend
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+      - name: Shared analysis, citations and identifiers
+        working-directory: library-backend
+        run: |
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_sc_discovery_dd_package.py tests/test_sc_discovery_b1_b3_citations.py \
+            tests/test_sc_discovery_b2_identifiers.py tests/test_evidence_matrix_claim_support_workspace_v3220.py \
+            tests/test_research_gap_novelty_v2420.py tests/test_methodology_intelligence_v2410.py \
+            tests/test_research_synthesis_workspace_v3200.py tests/test_citation_graph_v2250.py \
+            tests/test_citation_graph_route_v2251.py
+      - name: Full backend suite, no new failures
+        # tests/known-failures-main.txt lists tests that already fail on main (version-marker assertions).
+        # Any other failure fails the job; a listed test that starts passing is reported so the list can shrink.
+        working-directory: library-backend
+        run: |
+          python -m pytest -q -p no:cacheprovider -rf tests > "$RUNNER_TEMP/pytest.txt" 2>&1 || true
+          tail -n 3 "$RUNNER_TEMP/pytest.txt"
+          grep -E '^FAILED ' "$RUNNER_TEMP/pytest.txt" | sed -E 's/^FAILED ([^ ]+).*/\1/' | sort -u > "$RUNNER_TEMP/failed.txt"
+          grep -E '^ERROR ' "$RUNNER_TEMP/pytest.txt" && { echo "collection or setup errors"; exit 1; } || true
+          new=$(comm -23 "$RUNNER_TEMP/failed.txt" tests/known-failures-main.txt)
+          fixed=$(comm -13 "$RUNNER_TEMP/failed.txt" tests/known-failures-main.txt)
+          [ -n "$fixed" ] && printf 'Now passing (remove from known-failures-main.txt):\n%s\n' "$fixed"
+          if [ -n "$new" ]; then printf 'New failures:\n%s\n' "$new"; exit 1; fi
+          grep -qE '[0-9]+ passed' "$RUNNER_TEMP/pytest.txt"
+
+  workspace-compat:
+    name: Package in the Workspace runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Content-Catalyst-LLC/sustainable-catalyst-workspace
+          ref: main
+          path: workspace
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'   # the Workspace backend image (python:3.12-slim)
+      - name: Install Workspace requirements together with the package
+        run: |
+          python -m pip install --disable-pip-version-check -r workspace/backend/requirements.txt pytest \
+            ./library-backend/packages/sc-library-analysis
+          python -m pip check
+      - name: Package contract inside the Workspace dependency set
+        run: |
+          cp -r library-backend/packages/sc-library-analysis/tests "$RUNNER_TEMP/pkg-tests"
+          cd "$RUNNER_TEMP/pkg-tests" && python -m pytest -q -p no:cacheprovider .

@@ -10,6 +10,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
 WORKDIR /app
 RUN useradd --create-home --uid 10001 catalyst && mkdir -p /data/artifacts && chown -R catalyst:catalyst /data
 COPY requirements.txt /app/requirements.txt
+COPY packages /app/packages
 RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY --from=rust-builder /native/target/release/sc-library-graph-runtime /usr/local/bin/sc-library-graph-runtime
 COPY app /app/app

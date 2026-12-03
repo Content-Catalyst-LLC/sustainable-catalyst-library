@@ -10,7 +10,7 @@ Documentation repository. This replaces the separate graph and package in Librar
 |---|---|---|
 | B2 | `source_identity_resolution.normalize_doi` is the one DOI rule set: percent-decoding, `urn:doi:`, trailing punctuation, unbalanced closing parentheses (balanced ones kept), SICI DOIs. New `dois_in()`. `citation_graph.normalize_identifier("doi")` delegates to it; malformed values stay as declared | consolidate |
 | B1 | `publication_reference_extraction.py`: the validated HTML bibliography extractor as a producer for `citation_graph.upsert_citation` with `extraction_method="parser"`. External works use the existing unresolved-identifier path. `relation_type` gains `recommends` for Further Reading (no schema change: the column has no constraint) | extend |
-| B3 | `citation_graph.shared_reference_measures()` (pure) and `shared_references()` (reads `library_citations`): bibliographic coupling and co-citation with shared count, Salton, Jaccard and IDF; within-series, same-field and cross-field labels; hub works reported as foundational works | new (only genuinely new analytics) |
+| B3 | `sc_library_analysis.shared_references.shared_reference_measures()` (pure, D-D) and `citation_graph.shared_references()` (reads `library_citations`): bibliographic coupling and co-citation with shared count, Salton, Jaccard and IDF; within-series, same-field and cross-field labels; hub works reported as foundational works | new (only genuinely new analytics) |
 
 No new table, graph store, identifier scheme, API route or user interface. URL normalisation reuses
 `source_identity_resolution.normalize_url`; for overlap only, `http`/`https` and a leading `www.` are folded.
@@ -22,14 +22,45 @@ DOI first (one row per DOI); then a link to a publication on this site, which co
 entries with different text on the same page (a publisher home page is evidence, not identity); otherwise the
 reference text alone (`identifier_type="other"`, unresolved). Text-only references never enter overlap measures.
 
-## Equivalence with #32 (2,176 local pages, no database)
+## Equivalence with #32, explained (2,176 local pages, no database)
 
-| | #32 graph | This branch |
+Compared pair by pair (citing publication, identified cited work), not only in totals:
+
+| | #32 | This branch |
 |---|---|---|
-| Citing publications with identified references | 1,987 | 1,987 |
-| `cites` DOI / URL / text | 2,783 / 15,295 / 8,098 | 2,786 / 15,309 / 8,098 (rows per entry; DOI fix) |
-| Coupling pairs, ≥ 1 shared / ≥ 2 shared | 22,193 / 7,144 | 22,193 / 7,144 (identical after keeping URL path case; full explanation in the stacked D-D PR) |
+| Identified `cites` pairs | 18,078 | 18,078 |
+| Pairs that differ | 18 | 18 (the same works, see below) |
+| Coupling pairs, ≥ 1 / ≥ 2 shared | 22,193 / 7,144 | **22,193 / 7,144** |
 | Hub works (> 50 citers) | 5 | the same 5 |
+| Co-citation pairs (≥ 2) | 7,975 | 7,610 by design; **7,975** with #32's parameters |
+
+The 18 differing pairs:
+- **12 SICI DOIs** (for example `10.1002/(sici)1097-0266(199708)18:7<509::aid-smj882>3.0.co;2-z`). #32 cut them at
+  `<`. This branch keeps the full DOI (B2). #32 was wrong here; the held-out check found 1 such case, and the
+  corpus has 12.
+- **5 URLs** whose query parameters appear in a different order. The Library URL normaliser sorts them. The
+  same resource either way.
+- **1 URL** where the Library normaliser drops a `referrer` tracking parameter.
+
+None of these changes which publications share references, so coupling is identical. An earlier run on this
+branch showed 22,220 coupling pairs (+0.1%). The cause was a defect here, not in #32: overlap identities lowercased
+URL paths, merging 7 pairs of URLs that differ only in case (for example `imf.org/en/Publications/GFSR` and
+`/publications/gfsr`). Paths are case-sensitive (RFC 3986 §3.3), and identities are never guessed, so only the
+scheme, a leading `www.` and the host are folded now (test added).
+
+Co-citation differs only by parameters. #32 kept hub works and skipped publications with more than 200 references.
+This branch excludes hub works, as the methods assessment recommends: they are reported as foundational works. With
+#32's parameters the result is identical: 7,975.
+
+## Why this supersedes #32
+
+#32 built a second citation graph, an identifier scheme and a separate analysis package next to the Library's
+existing `citation_graph` / `library_citations` store. The capability reconciliation (Documentation #46) found this
+duplication. The owner decided the Library store is the citation authority (D-A, SC-010) and that shared code lives
+in one package (D-D, SC-013). This branch keeps what #32 established: the extractor, the identity rules and the
+validation evidence. It writes into the existing store, and the measures live in `sc_library_analysis`. #32 stays
+open and unmerged as the validation record: the 50-page development sample, the 49-page held-out sample, and the
+methods assessment (`tools/sc-r5-validate.py`, `tools/sc-r5-methods.py`). Owner review of extraction is still pending.
 
 ## Interpretation guardrails
 

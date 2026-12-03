@@ -6,25 +6,16 @@ import math
 from typing import Any
 
 from .db import get_pool
+from sc_library_analysis.corpus_topic_maps import (  # database-independent helpers, SC-013
+    _add_edge, _add_node, _as_list, _cosine, _edge_key, _topic_id,
+)
 
 KNOWLEDGE_MAP_CONTRACT = "sc-library-publication-knowledge-map/1.0"
 KNOWLEDGE_MAP_READINESS_CONTRACT = "sc-library-publication-knowledge-map-readiness/1.0"
 
 
-def _topic_id(label: str) -> str:
-    normalized = " ".join(str(label or "").strip().lower().split())
-    return "topic:" + hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:20]
 
 
-def _cosine(a: list[float], b: list[float]) -> float:
-    if not a or len(a) != len(b):
-        return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
-    if na <= 0.0 or nb <= 0.0:
-        return 0.0
-    return max(-1.0, min(1.0, dot / (na * nb)))
 
 
 def _record(cur: Any, record_id: str) -> dict[str, Any]:
@@ -46,42 +37,12 @@ def _record(cur: Any, record_id: str) -> dict[str, Any]:
     return record
 
 
-def _as_list(value: Any) -> list[Any]:
-    return list(value) if isinstance(value, (list, tuple)) else []
 
 
-def _add_node(nodes: dict[str, dict[str, Any]], node_id: str, kind: str, label: str, **extra: Any) -> None:
-    if node_id in nodes:
-        # Preserve the first canonical label but merge useful source metadata.
-        nodes[node_id].update({k: v for k, v in extra.items() if v not in (None, "", [], {})})
-        return
-    nodes[node_id] = {"id": node_id, "kind": kind, "label": label, **{k: v for k, v in extra.items() if v is not None}}
 
 
-def _edge_key(source: str, target: str, basis: str, directed: bool) -> tuple[str, str, str, bool]:
-    if directed or source <= target:
-        return source, target, basis, directed
-    return target, source, basis, directed
 
 
-def _add_edge(edges: dict[tuple[str, str, str, bool], dict[str, Any]], source: str, target: str, basis: str, *, directed: bool, weight: float = 1.0, **extra: Any) -> None:
-    if source == target:
-        return
-    key = _edge_key(source, target, basis, directed)
-    if key in edges:
-        edges[key]["weight"] = round(float(edges[key].get("weight", 1.0)) + float(weight), 6)
-        if extra.get("evidence_count"):
-            edges[key]["evidence_count"] = int(edges[key].get("evidence_count", 1)) + int(extra["evidence_count"])
-        return
-    edges[key] = {
-        "id": f"edge:{hashlib.sha256('|'.join(map(str, key)).encode('utf-8')).hexdigest()[:20]}",
-        "source": key[0],
-        "target": key[1],
-        "relationship_basis": basis,
-        "directed": directed,
-        "weight": round(float(weight), 6),
-        **extra,
-    }
 
 
 def build_publication_knowledge_map(
