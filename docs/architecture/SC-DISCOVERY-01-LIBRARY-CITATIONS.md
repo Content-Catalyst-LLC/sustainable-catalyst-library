@@ -62,6 +62,15 @@ validation evidence. It writes into the existing store, and the measures live in
 open and unmerged as the validation record: the 50-page development sample, the 49-page held-out sample, and the
 methods assessment (`tools/sc-r5-validate.py`, `tools/sc-r5-methods.py`). Owner review of extraction is still pending.
 
+## Platform Core conformance (M1, SC-015)
+
+Shared-reference measures leave the Library only as Platform Core objects: candidate edge projections, a structure
+snapshot and an analysis run under Core's network structure contract, with provider request and result envelopes
+(`sc_library_analysis.core_conformance`). On the 2,176-page local corpus the adapter converted all 7,144 coupling and
+7,610 co-citation pairs (at least 2 shared); all 14,754 edge projections, both snapshots and both runs pass Core's
+schema and Pydantic models at commit `59b8444`, and two runs produce byte-identical output. Coupling is unchanged
+(22,193 / 7,144).
+
 ## Interpretation guardrails
 
 - A citation row records that a reference is documented in an article. It never says the work is agreed with,

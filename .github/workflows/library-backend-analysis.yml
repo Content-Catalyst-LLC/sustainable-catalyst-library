@@ -99,3 +99,32 @@ jobs:
         run: |
           cp -r library-backend/packages/sc-library-analysis/tests "$RUNNER_TEMP/pkg-tests"
           cd "$RUNNER_TEMP/pkg-tests" && python -m pytest -q -p no:cacheprovider .
+
+  core-conformance:
+    # SC-015..SC-017: every adapter output is validated against Platform Core's own schemas, Pydantic models and
+    # cross-study synthesis service at the pinned commit. The pin is core_conformance.CORE_COMMIT; the test
+    # test_core_checkout_is_the_pinned_commit fails if this ref and the package disagree.
+    name: Platform Core conformance (pinned Core commit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Content-Catalyst-LLC/sustainable-catalyst-platform-core
+          ref: 59b8444365525a58fd4f6a7e29a20d712769e1a2
+          path: core
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the package wheel with Core's own pinned validation dependencies
+        run: |
+          python -m pip install --disable-pip-version-check build
+          python -m build --wheel --outdir dist library-backend/packages/sc-library-analysis
+          python -m pip install --disable-pip-version-check dist/*.whl pytest jsonschema \
+            "$(grep -i '^pydantic==' core/backend/requirements.txt)" "$(grep -i '^sqlalchemy==' core/backend/requirements.txt)"
+      - name: Conformance (schemas, models, Core gap service on in-memory SQLite; negative controls)
+        env:
+          SC_CORE_DIR: ${{ github.workspace }}/core
+        run: |
+          cp -r library-backend/packages/sc-library-analysis/conformance "$RUNNER_TEMP/conformance"
+          cd "$RUNNER_TEMP/conformance" && python -m pytest -q -p no:cacheprovider -rA .

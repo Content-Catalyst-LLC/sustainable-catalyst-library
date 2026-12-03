@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sc-library-analysis"
-version = "1.0.0"
-description = "Database-independent scientific analysis shared by the Sustainable Catalyst Library and Workspace"
+version = "2.0.0"
+description = "Library specialist corpus and bibliometric analysis, conformant to Platform Core contracts"
 requires-python = ">=3.10"
 dependencies = []
 

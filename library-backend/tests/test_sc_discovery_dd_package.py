@@ -4,11 +4,11 @@ The old app.* modules are aliases of the package modules (one implementation, no
 map and citation modules use the package's functions rather than their own.
 """
 import importlib
+import importlib.util
 
 import sc_library_analysis
 
-MOVED = ["evidence_matrix_claim_support_workspace", "research_gap_novelty", "methodology_intelligence",
-         "research_synthesis_workspace"]
+MOVED = ["evidence_matrix_claim_support_workspace", "research_gap_novelty", "methodology_intelligence"]
 
 
 def test_app_modules_are_the_package_modules():
@@ -27,4 +27,12 @@ def test_maps_and_citations_use_the_package_functions():
 def test_package_version_is_pinned_in_requirements():
     from pathlib import Path
     req = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text()
-    assert "./packages/sc-library-analysis" in req and sc_library_analysis.__version__ == "1.0.0"
+    assert "./packages/sc-library-analysis" in req and sc_library_analysis.__version__ == "2.0.0"
+
+
+def test_research_synthesis_is_library_internal():
+    """SC-015: research synthesis is not in the shared package; Core's synthesis contracts serve cross-product use."""
+    import app.research_synthesis_workspace as rs
+    assert "research_synthesis_workspace" not in sc_library_analysis.MODULES
+    assert not rs.__name__.startswith("sc_library_analysis")
+    assert importlib.util.find_spec("sc_library_analysis.research_synthesis_workspace") is None
