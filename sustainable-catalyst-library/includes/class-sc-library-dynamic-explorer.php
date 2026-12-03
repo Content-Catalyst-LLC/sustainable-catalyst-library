@@ -17,6 +17,52 @@ final class SC_Library_Dynamic_Explorer {
         add_action('rest_api_init', [$this, 'register_routes']);
     }
 
+    public const SHARED_TIMEOUT = 2;
+
+    /**
+     * SC-DISCOVERY-01 R3-B: drop any shared-engine result WordPress would not link to right now
+     * (unpublished, protected, noindex, moved permalink, or a Hub article no longer listed).
+     * URLs are never constructed: a result is kept only if its catalogue URL is the live one.
+     *
+     * @param array<int,array<string,mixed>> $results
+     * @return array<int,array<string,mixed>>
+     */
+    public static function revalidate_shared(array $results, string $seed_record_id): array {
+        $ids = [];
+        foreach ($results as $row) {
+            if (is_array($row) && preg_match('/^wordpress:\d+:[a-z0-9_]+:(\d+)$/', (string) ($row['record_id'] ?? ''), $m)) { $ids[] = (int) $m[1]; }
+        }
+        if ($ids && function_exists('_prime_post_caches')) { _prime_post_caches($ids, false, true); }
+        $seed_id = preg_match('/:(\d+)$/', $seed_record_id, $sm) ? (int) $sm[1] : 0;
+        $hub = null;
+        $out = [];
+        foreach ($results as $row) {
+            if (!is_array($row)) { continue; }
+            $rid = (string) ($row['record_id'] ?? '');
+            $url = (string) ($row['canonical_url'] ?? '');
+            if (preg_match('/^wordpress:\d+:([a-z0-9_]+):(\d+)$/', $rid, $m)) {
+                $post = get_post((int) $m[2]);
+                if (!class_exists('SC_Library_Publication_Recommendations') || !SC_Library_Publication_Recommendations::publicly_linkable($post, $seed_id, $m[1])) { continue; }
+                if (SC_Library_Publication_Recommendations::GUIDE_TYPE === $m[1] && null === SC_Library_Publication_Recommendations::support_guide_kind($post)) { continue; }
+                if (untrailingslashit((string) get_permalink($post)) !== untrailingslashit($url)) { continue; } // moved or redirected
+            } elseif (preg_match('/^research-hub:article:([a-z0-9]+(?:-[a-z0-9]+)*)$/D', $rid, $m)) {
+                $hub = null === $hub && class_exists('SC_Library_Publication_Recommendations') ? SC_Library_Publication_Recommendations::hub_listed() : (array) $hub;
+                if (!isset($hub[$m[1]]) || $hub[$m[1]]['url'] !== $url) { continue; }
+            } else {
+                continue;
+            }
+            $row['rank'] = count($out) + 1;
+            $out[] = $row;
+        }
+        return $out;
+    }
+
+    /** SC-DISCOVERY-01 R3-B: explorer "Related" ranked and explained by the shared engine (default off). */
+    public static function shared_related_enabled(): bool {
+        $enabled = defined('SC_LIBRARY_EXPLORER_SHARED_RELATED') && true === SC_LIBRARY_EXPLORER_SHARED_RELATED;
+        return (bool) apply_filters('sc_library_explorer_shared_related_enabled', $enabled);
+    }
+
     public static function should_render(array $atts): bool {
         if (!empty($_GET['library_legacy'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
             return false;
@@ -141,7 +187,19 @@ final class SC_Library_Dynamic_Explorer {
     public function related(WP_REST_Request $request): WP_REST_Response {
         $record_id = sanitize_text_field(rawurldecode((string) $request['record_id']));
         $limit = min(12, max(1, absint($request->get_param('limit') ?: 6)));
-        $data = $this->backend_get('/v1/records/' . rawurlencode($record_id) . '/related', ['limit' => $limit]);
+        $params = ['limit' => $limit];
+        $shared = self::shared_related_enabled();
+        if ($shared) {
+            $params['engine'] = 'shared'; // SC-DISCOVERY-01 R3-B; the legacy ranking stays the backend's fallback
+        }
+        // Shared engine: hard 2 s budget (SEO condition); on timeout or error the WordPress fallback answers, never a 5xx.
+        $data = $this->backend_get('/v1/records/' . rawurlencode($record_id) . '/related', $params, $shared ? self::SHARED_TIMEOUT : 8);
+        if (!is_wp_error($data) && $shared && 'shared' === ($data['engine'] ?? '')) {
+            $data['results'] = self::revalidate_shared(is_array($data['results'] ?? null) ? $data['results'] : [], $record_id);
+            if (!$data['results']) {
+                $data = new WP_Error('sc_library_explorer_shared_empty', 'no result survived revalidation');
+            }
+        }
         if (!is_wp_error($data)) {
             $data['transport'] = 'python';
             return rest_ensure_response($data);
@@ -176,14 +234,14 @@ final class SC_Library_Dynamic_Explorer {
         return rest_ensure_response(['schema' => 'sc-library-record-timeline/1.0', 'record_id' => $record_id, 'versions' => $versions, 'transport' => 'wordpress-fallback']);
     }
 
-    private function backend_get(string $path, array $params = []) {
+    private function backend_get(string $path, array $params = [], int $timeout = 8) {
         if (!class_exists('SC_Library_Python_Backend') || !SC_Library_Python_Backend::configured()) {
             return new WP_Error('sc_library_explorer_backend_not_configured', __('Library backend is not configured.', 'sustainable-catalyst-library'));
         }
         $url = SC_Library_Python_Backend::base_url() . $path;
         if ($params) { $url = add_query_arg($params, $url); }
         $response = wp_remote_get($url, [
-            'timeout' => 8,
+            'timeout' => $timeout,
             'redirection' => 2,
             'headers' => ['Accept' => 'application/json'],
         ]);

@@ -8198,8 +8198,12 @@ def record(record_id: str, include_body: bool = Query(default=True)) -> dict[str
 
 
 @app.get("/v1/records/{record_id}/related")
-def related(record_id: str, limit: int = Query(default=12, ge=1, le=50)) -> dict[str, Any]:
-    return {"schema": "sc-library-related/1.0", "record_id": record_id, "results": related_records(record_id, limit)}
+def related(record_id: str, limit: int = Query(default=12, ge=1, le=50),
+            engine: str = Query(default="legacy", pattern="^(legacy|shared)$")) -> dict[str, Any]:
+    # SC-DISCOVERY-01 R3-B: engine=shared ranks with the shared recommendation engine (explained,
+    # evidence-classed); the legacy ranking stays the default and the fallback.
+    from .explorer_related import related_payload
+    return related_payload(record_id, limit, engine, related_records)
 
 
 # --- SC-DISCOVERY-01: explained publication recommendations (public, non-personalized) ---

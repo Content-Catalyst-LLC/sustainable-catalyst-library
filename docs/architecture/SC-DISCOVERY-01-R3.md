@@ -18,7 +18,7 @@ It adds **no new index, store or engine**. The resources are ordinary records in
 | **1. Foundation documents eligible**, as a distinct type, shown when contextually relevant, not for institutional importance | Type `foundation` (`sc_foundation_doc`, label "Foundation document").<br>Qualifies **only** on its own evidence about the article: shared distinctive text (cosine ≥ 0.15, the same bar R1 uses for a "Both discuss…" reason) or substantial shared topics.<br>Field, series and recency give it no credit; nothing is boosted for importance.<br>At most 1 per block; never seeds a list. |
 | **2. Research Hub integration built now, behind flags**, with no empty sections, placeholders or nonexistent destinations | Type `research_article` (label "Research Hub article · *area*").<br>Catalogue adapter, contract validation, eligibility rules, identifiers and routing are tested with **synthetic fixtures** only.<br>Hub links render only for articles the Hub currently lists as released.<br>With zero released articles, nothing renders: no heading, no section, no link.<br>When the Hub publishes, the next hourly refresh picks the article up with no further development. |
 | **3. Published, verified guides and protocols only** | Types `method` (label "Research protocol": KB article type `research-protocol`) and `guidance` (label "Technical guidance": `how-to`, `getting-started`, `reference`, `developer-reference`, `overview`). Troubleshooting, FAQ, known-issue and release-note articles are product support and never qualify.<br>Eligibility is the knowledge base's own governance, checked by the backend and again live in WordPress at render: lifecycle `published` (so the **96 legacy guides**, lifecycle `review`, stay out, per D5); verification state `verified` or `verified_with_limitations` **with** a verification date; not superseded; review date not passed; integrity `ready` or `review` (no error-level issues); public, indexable, not password-protected.<br>Contextual only (same bar as foundation documents), at most 1 of each per block, never seeds. |
-| 4. Explorer "related" switch | **Not received; not started.** |
+| 4. Explorer "related" switch | Approved 2026-12-03; implemented separately as R3-B (#31, `SC-DISCOVERY-01-R3B.md`). |
 
 ## How it works
 
@@ -124,4 +124,4 @@ Hub links point only at the bridge canonical of a listed article.
 - Production check before enabling foundations: are the 13 documents in the production catalogue (`sc_library_post_types`)? A read-only check.
 - Guides: no guide qualifies today. Each needs the knowledge base's verification (with a date) and an integrity state without error-level issues. The most common error is a missing "last verified version".
 - Synced guides also appear in Library search (unified discovery). Like the first Hub sync, the first `guides-sync --apply` is a public change that needs authorization.
-- Decision 4 (explorer) is pending.
+- Decision 4 (explorer): see R3-B (#31).
