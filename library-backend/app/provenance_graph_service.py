@@ -212,3 +212,99 @@ def readiness() -> dict[str, Any]:
         "citation_runtime": citation,
         "guardrails": guardrails(),
     }
+
+
+# --- SC-DISCOVERY-01 B4: public corpus citation read ---------------------------------------------------------------
+CORPUS_CITATIONS_CONTRACT = "sc-library-corpus-citations/1.0"
+CORPUS_PAGE_DEFAULT = 2000
+CORPUS_PAGE_MAX = 5000
+_PROVENANCE_KEYS = ("extractor", "section", "ordinal", "text_sha256", "resolved_by")
+
+
+def _json_value(value: Any) -> Any:
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
+def corpus_fingerprint(state: dict[str, Any], relation: str) -> str:
+    """Changes whenever a public citation row or a citing record's revision changes."""
+    return sha256(_canon({"relation": relation, **{k: state.get(k) for k in sorted(state)}}).encode()).hexdigest()
+
+
+def corpus_citing_record(row: dict[str, Any]) -> dict[str, Any]:
+    """Source identity, revision and licensing of a citing record, given once per page. Pure."""
+    license_value = _json_value(row.get("record_license")) or _json_value(row.get("source_license"))
+    return {
+        "canonical_url": row.get("citing_url"), "source_key": row.get("source_key"),
+        "revision": row.get("citing_revision"), "content_hash": str(row.get("citing_content_hash") or "").strip() or None,
+        "field": row.get("field") or None, "series": row.get("series") or None,
+        # As recorded on the record or its source; never inferred.
+        "license": license_value, "license_recorded": license_value is not None,
+    }
+
+
+def corpus_citation_item(row: dict[str, Any]) -> dict[str, Any]:
+    """One public citation with its provenance; the citing record's details are in the page's `citing_records`."""
+    from sc_library_analysis.shared_references import reference_identity
+    meta = _json_value(row.get("citation_metadata")) or {}
+    cited = row.get("cited_record_id")
+    return {
+        "citation_id": row["citation_id"],
+        "citation_key": str(row["citation_key"]).strip(),
+        "relation_type": row["relation_type"],
+        "citing_record_id": row["citing_record_id"],
+        "cited": {
+            "record_id": cited,
+            # D4: a work outside the Library is identified, never presented as a Sustainable Catalyst work.
+            "external_work": cited is None,
+            "identifier_type": row["identifier_type"], "identifier_value": row["identifier_value"],
+            "overlap_identity": reference_identity(row),
+        },
+        "resolution_status": row["resolution_status"],
+        "provenance": {
+            "extraction_method": row["extraction_method"], "confidence": row["confidence"],
+            "locator": row.get("locator") or None,
+            "updated_at": row["updated_at"].isoformat() if hasattr(row.get("updated_at"), "isoformat") else row.get("updated_at"),
+            **{k: meta.get(k) for k in _PROVENANCE_KEYS if k in meta},
+        },
+    }
+
+
+def corpus_citation_page(rows: list[dict[str, Any]], *, state: dict[str, Any], relation: str, after: int,
+                         limit: int) -> dict[str, Any]:
+    """Envelope for one page of the public corpus citation read. Pure."""
+    items = [corpus_citation_item(r) for r in rows]
+    more = len(items) == limit and bool(items) and items[-1]["citation_id"] < int(state.get("max_citation_id") or 0)
+    return {
+        "schema": CORPUS_CITATIONS_CONTRACT,
+        "library_version": LIBRARY_VERSION, "backend_version": BACKEND_VERSION,
+        "scope": {"visibility": "public", "publication_status": "published", "relation": relation,
+                  "excluded": "rejected citations; rows whose cited Library record is not public and published"},
+        "corpus": {"citations": state.get("citations"), "citing_records": state.get("citing_records"),
+                   "fingerprint_sha256": corpus_fingerprint(state, relation)},
+        "page": {"after": after, "limit": limit, "count": len(items),
+                 "next_after": items[-1]["citation_id"] if more else None},
+        "citing_records": {r["citing_record_id"]: corpus_citing_record(r) for r in rows},
+        "items": items,
+        "authority": "library_citations (ARCHITECTURE_DECISIONS SC-010)",
+        "guardrails": {
+            "public_published_records_only": True, "accepts_project_or_interest_parameters": False,
+            "private_research_context_transmitted": False, "external_works_presented_as_library_works": False,
+            "citation_implies_agreement": False, "license_inferred": False,
+        },
+    }
+
+
+def corpus_citations(*, relation: str = "cites", after: int = 0, limit: int = CORPUS_PAGE_DEFAULT,
+                     state: dict[str, Any] | None = None) -> dict[str, Any]:
+    from .citation_graph import CORPUS_RELATIONS, corpus_citation_rows, corpus_citation_state
+    if relation not in CORPUS_RELATIONS:
+        raise ValueError(f"relation must be one of {sorted(CORPUS_RELATIONS)}")
+    after = max(0, int(after)); limit = max(1, min(CORPUS_PAGE_MAX, int(limit)))
+    state = state if state is not None else corpus_citation_state(relation)
+    return corpus_citation_page(corpus_citation_rows(relation=relation, after=after, limit=limit),
+                                state=state, relation=relation, after=after, limit=limit)

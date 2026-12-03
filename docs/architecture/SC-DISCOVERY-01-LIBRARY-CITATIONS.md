@@ -71,7 +71,41 @@ snapshot and an analysis run under Core's network structure contract, with provi
 schema and Pydantic models at commit `59b8444`, and two runs produce byte-identical output. Coupling is unchanged
 (22,193 / 7,144).
 
-## Interpretation guardrails
+## B4: public corpus citation read
+
+`GET /api/library/v1/citations` extends the existing citation API (no new service). It takes no project, interest,
+question or user parameter and refuses unknown parameters (400), so no private research context can reach it.
+
+| Item | Behaviour |
+|---|---|
+| Scope | Citing record public and published. Rows citing a non-public Library record are excluded entirely (the per-record route's rule). Rejected rows are excluded. `relation` = `cites` (default), `recommends` or `all` |
+| Identity | Citation key, the cited record or identifier, and `overlap_identity` using the B3 rule. External works are marked `external_work` (D4) |
+| Licensing | `license` as recorded on the record or its source; `license_recorded: false` otherwise. Never inferred |
+| Provenance and revision | Extraction method, confidence, locator, extractor version, section, ordinal, text hash, `updated_at`; the citing record's revision and content hash |
+| Paging and caching | Keyset `after` / `limit` (default 2,000, max 5,000). `corpus.fingerprint_sha256` changes with any public citation or record re-index. Per-page `ETag`, `If-None-Match` → 304, `Cache-Control: public, max-age=3600` |
+
+**Measured on a disposable PostgreSQL** loaded with the 2,176-page local corpus (47,482 rows), plus private, internal,
+draft and rejected fixtures:
+
+| | `cites` | `all` |
+|---|---|---|
+| Rows | 26,193 | 47,482 |
+| Pages of 2,000 | 14 | 24 |
+| Full read | 1.0 s | 1.8 s |
+| Worst page | 110 ms | 93 ms |
+| JSON | 20.4 MB | 36.7 MB |
+| gzip | 2.7 MB | 4.1 MB |
+
+- Every row is returned exactly once, and the non-public fixtures are excluded.
+- The page query uses the primary key: about 4 ms for 2,000 rows.
+- Citing-record details are given once per page, which cut the raw size by about 21%.
+
+**Release-time items (not changed here):**
+- The Library app has no response compression. Whether the production proxy compresses is unverified. Compression
+  gives about 7.7×.
+- Production licence metadata coverage is unknown, because no production data was used.
+
+
 
 - A citation row records that a reference is documented in an article. It never says the work is agreed with,
   supported or supporting. Coupling and co-citation describe citation overlap only.
