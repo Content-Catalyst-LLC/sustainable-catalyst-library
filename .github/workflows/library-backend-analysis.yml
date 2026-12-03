@@ -120,7 +120,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check build
           python -m build --wheel --outdir dist library-backend/packages/sc-library-analysis
-          python -m pip install --disable-pip-version-check dist/*.whl pytest jsonschema \
+          python -m pip install --disable-pip-version-check dist/*.whl pytest jsonschema scikit-learn \
             "$(grep -i '^pydantic==' core/backend/requirements.txt)" "$(grep -i '^sqlalchemy==' core/backend/requirements.txt)"
       - name: Conformance (schemas, models, Core gap service on in-memory SQLite; negative controls)
         env:
@@ -128,3 +128,7 @@ jobs:
         run: |
           cp -r library-backend/packages/sc-library-analysis/conformance "$RUNNER_TEMP/conformance"
           cd "$RUNNER_TEMP/conformance" && python -m pytest -q -p no:cacheprovider -rA .
+      - name: Topic-map metrics against scikit-learn as an independent oracle (B7; test-only dependency)
+        run: |
+          cp -r library-backend/packages/sc-library-analysis/tests "$RUNNER_TEMP/pkg-tests-oracle"
+          cd "$RUNNER_TEMP/pkg-tests-oracle" && python -m pytest -q -p no:cacheprovider -rA -k "topic_map or publication_partition" .

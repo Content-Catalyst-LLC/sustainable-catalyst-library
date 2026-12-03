@@ -311,3 +311,36 @@ def test_committed_provider_profile_matches_code():
                          "profiles": [cc.provider_profile(h) for h in cc.EXECUTION_HOSTS]}
     for p in committed["profiles"]:
         cpc.ComputationalProviderProfile.model_validate(p)
+
+
+# ------------------------------------------------------------------------------------------------ B7 evaluation
+
+def test_topic_map_evaluation_metrics():
+    from app.services import ai_evaluation_benchmark as aeb
+    from sc_library_analysis import topic_map_evaluation as tme
+    pred = {"p1": "region:1", "p2": "region:1", "p3": "region:2", "p4": "region:2"}
+    ev = tme.evaluate_partition(pred, {"series": {"p1": "s1", "p2": "s1", "p3": "s1", "p4": "s2"},
+                                       "field": {"p1": "f1", "p2": "f1", "p3": "f2", "p4": None}},
+                                parameters={"min_cooccurrence_evidence": 2})
+    out = cc.topic_map_evaluation_metrics(ev)
+    assert len(out["metric_definitions"]) == len(out["metric_results"]) == 6
+    for d in out["metric_definitions"]:
+        dumped = aeb.EvaluationMetricDefinition.model_validate(d).model_dump(mode="json")
+        assert not set(d) - set(dumped) and d["direction"] == "informational"
+    for r in out["metric_results"]:
+        dumped = aeb.EvaluationMetricResult.model_validate(r).model_dump(mode="json")
+        assert not set(r) - set(dumped)
+    assert {r["metric_ref"] for r in out["metric_results"]} == {d["metric_id"] for d in out["metric_definitions"]}
+    # negative controls
+    assert _model_rejects(aeb.EvaluationMetricDefinition, with_(out["metric_definitions"][0], direction="better"))
+    assert _model_rejects(aeb.EvaluationMetricResult, with_(out["metric_results"][0], confidence_interval=[1.0, 0.0]))
+    # Core's evaluation run needs an AI model version; a topic map is not one, so no run object is emitted.
+    assert _model_rejects(aeb.EvaluationRun, {"evaluation_run_id": "run", "benchmark_ref": "b",
+                                              "benchmark_fingerprint_sha256": "0" * 64, "ai_model_ref": "topic-map",
+                                              "ai_model_version_ref": "sc-library:topic-map", "computational_job_ref": "job"})
+    # the published benchmark schema is bundle-level only (no object definitions), so Core's models are the check
+    assert "$defs" not in schema_file("ai-evaluation-benchmark-v1")
+
+
+def schema_file(name: str) -> dict:
+    return json.loads((CORE / "schemas" / f"{name}.schema.json").read_text())

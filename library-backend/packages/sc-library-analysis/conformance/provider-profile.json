@@ -93,6 +93,25 @@
      "supports_exact_arithmetic": false,
      "supports_seed_control": false,
      "supports_units": false
+    },
+    {
+     "capability_id": "sc-library:capability:topic-map-evaluation",
+     "engine_kind": "statistical",
+     "input_types": [
+      "sc-library-topic-regions",
+      "sc-library-reference-classifications"
+     ],
+     "operation": "agreement of a topic-map partition with reference classifications (NMI, ARI, purity)",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-topic-map-evaluation/1.0",
+      "sc.core.ai-evaluation-benchmark.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
     }
    ],
    "connectivity_verified": false,
@@ -110,7 +129,7 @@
    "provider_registry_ref": null,
    "reference_profile_only": true,
    "registry_binding_state": "proposed",
-   "runtime_or_service_version": "sc-library-analysis 2.0.0"
+   "runtime_or_service_version": "sc-library-analysis 2.1.0"
   },
   {
    "capabilities": [
@@ -203,6 +222,25 @@
      "supports_exact_arithmetic": false,
      "supports_seed_control": false,
      "supports_units": false
+    },
+    {
+     "capability_id": "sc-library:capability:topic-map-evaluation",
+     "engine_kind": "statistical",
+     "input_types": [
+      "sc-library-topic-regions",
+      "sc-library-reference-classifications"
+     ],
+     "operation": "agreement of a topic-map partition with reference classifications (NMI, ARI, purity)",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-topic-map-evaluation/1.0",
+      "sc.core.ai-evaluation-benchmark.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
     }
    ],
    "connectivity_verified": false,
@@ -220,7 +258,7 @@
    "provider_registry_ref": null,
    "reference_profile_only": true,
    "registry_binding_state": "proposed",
-   "runtime_or_service_version": "sc-library-analysis 2.0.0"
+   "runtime_or_service_version": "sc-library-analysis 2.1.0"
   }
  ]
 }
