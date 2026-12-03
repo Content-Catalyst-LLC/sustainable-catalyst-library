@@ -181,5 +181,16 @@ class SharedNormalizationContract(unittest.TestCase):
             self.assertEqual(pr.normalize_tag(case["input"]), case["expected"], case["input"])
 
 
+
+class Tokenizer(unittest.TestCase):
+    def test_accents_and_apostrophes_never_split_words(self):
+        from app.publication_recommendations import tokens
+        self.assertEqual(tokens("Schrödinger equation"), ["schrodinger", "equation"])
+        self.assertEqual(tokens("Qur\u2019anic and Qur'anic manuscripts"), ["quranic", "quranic", "manuscript"])
+        self.assertEqual(tokens("Schrodinger"), tokens("Schrödinger"))
+        for term in tokens("Gödel, Erdős, Poincaré, naïve café, Ṭabarī"):
+            self.assertTrue(term.isascii() and len(term) > 2, term)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -28,6 +28,7 @@ import math
 import re
 import threading
 import time
+import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -88,10 +89,20 @@ def normalize_tag(value: Any) -> str:
     return " ".join(_singular(w) for w in words)
 
 
+_IN_WORD_APOSTROPHE = re.compile(r"(?<=[^\W\d_])['\u2019\u02bc](?=[^\W\d_])")
+
+
+def fold(text: str) -> str:
+    """Case- and accent-insensitive text for tokenizing, so words are never split into fragments:
+    "Schrödinger" -> "schrodinger", "Qur'anic" -> "quranic"."""
+    text = _IN_WORD_APOSTROPHE.sub("", text)
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
+
+
 def tokens(text: str) -> list[str]:
     return [
         _singular(t)
-        for t in TOKEN_RE.findall(text.casefold())
+        for t in TOKEN_RE.findall(fold(text))
         if len(t) > 2 and t not in STOPWORDS and not t.isdigit()
     ]
 
@@ -232,7 +243,7 @@ def build_index(rows: Iterable[dict[str, Any]], fingerprint: str = "") -> Recomm
         # Tag text strengthens the vector but never supplies display terms: a
         # "similar text" reason only shows words that occur in both articles' prose.
         for part, displayable in [(p, True) for p in prose] + [(t, False) for t in list(tag_keys.values()) * 2]:
-            for raw in TOKEN_RE.findall(part.casefold()):
+            for raw in TOKEN_RE.findall(fold(part)):
                 if len(raw) <= 2 or raw in STOPWORDS or raw.isdigit():
                     continue
                 key = _singular(raw)
@@ -372,7 +383,7 @@ def reasons_for(index: RecommendationIndex, seed: Publication, other: Publicatio
         reasons.append((WEIGHTS["field"], {"code": "same_field", "field": other.field}))
     if parts["text"] >= 0.15:
         context_words = {w for k in parts["shared_tags"] for w in k.split()}
-        context_words |= set(TOKEN_RE.findall(f"{other.series} {other.field}".casefold()))
+        context_words |= set(TOKEN_RE.findall(fold(f"{other.series} {other.field}")))
         terms = _shared_terms(seed, other, exclude=context_words)
         if terms:
             reasons.append((WEIGHTS["text"] * parts["text"], {"code": "similar_text", "terms": terms}))
