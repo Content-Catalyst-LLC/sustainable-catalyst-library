@@ -1,5 +1,6 @@
 """Synthetic checks for the D-J evaluation harness (needs networkx from requirements-evaluation.txt)."""
 import pytest
+from collections import Counter
 
 nx = pytest.importorskip("networkx")
 import dj_community_comparison as d  # noqa: E402
@@ -42,3 +43,40 @@ def test_describe_reports_coverage_and_agreement():
     assert summary["coverage"]["publications_spanning_several_communities"] == 1
     assert summary["agreement"]["field"]["purity"] == round(10 / 11, 6)
     assert summary["coherence"]["internal_evidence_share"] > 0.9
+
+
+def _review_graph():
+    # two groups of 12 publications, a bridge, and an untagged publication; tags as topics
+    pub_topics = {f"a{i:02d}": ["t1", "t2", "t3"] for i in range(12)} | {f"b{i:02d}": ["u1", "u2", "u3"] for i in range(12)}
+    pub_topics["bridge"] = ["t1", "u1"]; pub_topics["none"] = []
+    pairs = Counter()
+    for ts in pub_topics.values():
+        for i, x in enumerate(sorted(set(ts))):
+            for y in sorted(set(ts))[i + 1:]:
+                pairs[(x, y)] += 1
+    meta = {p: {"field": "A" if p.startswith("a") else "B", "series": p[0], "title": f"Title {p}"} for p in pub_topics}
+    return {"publication_topics": pub_topics, "publication_meta": meta, "topics": {t: t.upper() for t in ["t1", "t2", "t3", "u1", "u2", "u3"]},
+            "cooccurrence": [[a, b, n] for (a, b), n in sorted(pairs.items())]}
+
+
+def _run(g, **kw):
+    from sc_library_analysis import topic_communities as tc
+    edges = [{"source": a, "target": b, "relationship_basis": "publication-topic-cooccurrence", "evidence_count": n} for a, b, n in g["cooccurrence"]]
+    return tc.detect_topic_communities(g["publication_topics"], edges, **kw)
+
+
+@pytest.mark.parametrize("kw", [{"method": "leiden", "resolution": 1.0}, {"method": "connected-components", "min_cooccurrence": 2}])
+def test_review_page_keeps_safeguards_for_both_methods(kw):
+    import community_review_maps as crm
+    g = _review_graph(); r = _run(g, **kw)
+    page = crm.build_page(g, r)
+    assert crm.build_page(g, r) == page  # deterministic
+    for text in ("Exploratory and descriptive", "not promoted to the knowledge graph", "without topics 1", "Title none",
+                 "Expert review sample", "Judgement (coherent / mixed / spurious)", r["input_fingerprint_sha256"]):
+        assert text in page, text
+    sample = crm.review_sample(crm.community_rows(g, r)[0])
+    assert {x["community"] for _, x in sample} == {c["id"] for c in r["communities"] if c["topics"] == 3}
+    if kw["method"] == "leiden":
+        assert "Topic stability distribution" in page and "least stable" in page
+    else:
+        assert "Not measured for this method" in page and "no stability stratum" in page
