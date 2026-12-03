@@ -8,6 +8,7 @@ x-wp-config-extra: &wp-config-extra |
   define('SC_LIBRARY_RELATED_PUBLICATIONS_FIELDS', getenv('SC_RELATED_FIELDS') ?: '');
   define('DISABLE_WP_CRON', getenv('SC_DISABLE_WP_CRON') === '1');
   define('SC_LIBRARY_PERSONAL_DISCOVERY', getenv('SC_PERSONAL') === '1');
+  define('SC_LIBRARY_DISCOVERY_RESOURCE_TYPES', getenv('SC_RESOURCE_TYPES') ?: '');
 services:
   library-db:
     image: postgres:16-alpine

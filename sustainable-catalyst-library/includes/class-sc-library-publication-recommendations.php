@@ -19,6 +19,12 @@
  * Flags (wp-config.php):
  *   define( 'SC_LIBRARY_RELATED_PUBLICATIONS', true );                  // master switch (default off)
  *   define( 'SC_LIBRARY_RELATED_PUBLICATIONS_FIELDS', 'natural-science' ); // canary allow-list of field slugs, or '*'
+ *   define( 'SC_LIBRARY_DISCOVERY_RESOURCE_TYPES', 'foundation,research_article' ); // R3, optional (default none)
+ *
+ * R3 resource types are shown after the publications, in their own labelled list, and each is
+ * revalidated against its own authority at render: foundation documents against live WordPress
+ * state; Research Hub articles against the Hub's current list of released articles (refreshed
+ * off the request path through the Research bridge; missing or stale list = no Hub links).
  *
  * @package Sustainable_Catalyst_Library
  */
@@ -41,6 +47,34 @@ final class SC_Library_Publication_Recommendations {
 	public const FETCH_TIMEOUT  = 4;
 	public const STYLE_HANDLE   = 'sc-library-related-publications';
 	private const REASON_CODES  = array( 'shared_tags', 'same_series', 'same_field', 'similar_text' );
+	/** R3 resource kinds this class can render, with the per-block cap. */
+	public const RESOURCE_CAPS  = array( 'foundation' => 1, 'research_article' => 2, 'method' => 1, 'guidance' => 1 );
+	public const HUB_OPTION     = 'sc_library_research_hub_listed_v1';
+	public const HUB_HOOK       = 'sc_library_research_hub_listed_refresh';
+	public const HUB_MAX_AGE    = 2 * DAY_IN_SECONDS;
+	public const HUB_MAX        = 200;
+	private const SLUG_RE       = '[a-z0-9]+(?:-[a-z0-9]+)*';
+	/** R3 owner decision 3: published, verified knowledge-base guides and protocols only. */
+	public const GUIDE_TYPE      = 'sc_support_article';
+	public const GUIDE_SCHEMA    = 'sc-library-support-guide/1.0';
+	public const GUIDE_OPTION    = 'sc_library_support_guides_v1';
+	public const GUIDE_HOOK      = 'sc_library_support_guides_sweep';
+	public const GUIDE_KINDS     = array(
+		'research-protocol'   => 'method',
+		'how-to'              => 'guidance',
+		'getting-started'     => 'guidance',
+		'reference'           => 'guidance',
+		'developer-reference' => 'guidance',
+		'overview'            => 'guidance',
+	);
+	private const GUIDE_META     = array(
+		'_scfs_content_lifecycle',
+		'_scfs_content_verification_state',
+		'_scfs_content_last_verified_at',
+		'_scfs_content_next_review_at',
+		'_scfs_content_superseded_by_id',
+		'_scfs_integrity_state',
+	);
 
 	/** @var array<int,array<string,mixed>> */
 	private static $taxonomy_cache = array();
@@ -51,6 +85,15 @@ final class SC_Library_Publication_Recommendations {
 	public function __construct() {
 		add_action( self::FETCH_HOOK, array( __CLASS__, 'fetch_and_cache' ) );
 		add_action( self::PREFILL_HOOK, array( __CLASS__, 'prefill' ) );
+		add_action( self::HUB_HOOK, array( __CLASS__, 'refresh_hub_listing' ) );
+		add_action( self::GUIDE_HOOK, array( __CLASS__, 'sweep_support_guides' ) );
+		add_action( self::GUIDE_HOOK . '_once', array( __CLASS__, 'sweep_support_guides' ) );
+		if ( self::guides_enabled() ) {
+			add_action( 'save_post_' . self::GUIDE_TYPE, array( __CLASS__, 'schedule_guide_sweep' ) );
+			foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $hook ) {
+				add_action( $hook, array( __CLASS__, 'guide_meta_changed' ), 10, 3 );
+			}
+		}
 		add_action( 'init', array( __CLASS__, 'sync_schedule' ) );
 		add_shortcode( 'sc_related_publications', array( __CLASS__, 'shortcode' ) );
 		if ( self::enabled() ) {
@@ -82,6 +125,14 @@ final class SC_Library_Publication_Recommendations {
 		return $fields; // empty array = no field enabled (safe default)
 	}
 
+	/** @return string[] enabled R3 resource kinds (default none). */
+	public static function enabled_resource_types(): array {
+		$raw   = defined( 'SC_LIBRARY_DISCOVERY_RESOURCE_TYPES' ) ? (string) SC_LIBRARY_DISCOVERY_RESOURCE_TYPES : '';
+		$raw   = (string) apply_filters( 'sc_library_discovery_resource_types', $raw );
+		$kinds = array_map( 'trim', explode( ',', $raw ) );
+		return array_values( array_intersect( array_keys( self::RESOURCE_CAPS ), $kinds ) );
+	}
+
 	public static function field_allowed( int $post_id ): bool {
 		$allowed = self::allowed_fields();
 		if ( null === $allowed ) {
@@ -98,6 +149,24 @@ final class SC_Library_Publication_Recommendations {
 		} elseif ( ! self::enabled() && $scheduled ) {
 			wp_clear_scheduled_hook( self::PREFILL_HOOK );
 		}
+		$hub_wanted    = self::enabled() && in_array( 'research_article', self::enabled_resource_types(), true );
+		$hub_scheduled = wp_next_scheduled( self::HUB_HOOK );
+		if ( $hub_wanted && ! $hub_scheduled ) {
+			wp_schedule_event( time() + MINUTE_IN_SECONDS, 'hourly', self::HUB_HOOK );
+		} elseif ( ! $hub_wanted && $hub_scheduled ) {
+			wp_clear_scheduled_hook( self::HUB_HOOK );
+		}
+		$guides_scheduled = wp_next_scheduled( self::GUIDE_HOOK );
+		if ( self::guides_enabled() && ! $guides_scheduled ) {
+			wp_schedule_event( time() + MINUTE_IN_SECONDS, 'daily', self::GUIDE_HOOK );
+		} elseif ( ! self::guides_enabled() && $guides_scheduled ) {
+			wp_clear_scheduled_hook( self::GUIDE_HOOK );
+		}
+	}
+
+	/** Knowledge-base guides or protocols are enabled for discovery. */
+	public static function guides_enabled(): bool {
+		return self::enabled() && (bool) array_intersect( array( 'method', 'guidance' ), self::enabled_resource_types() );
 	}
 
 	// ------------------------------------------------------------------
@@ -310,13 +379,33 @@ final class SC_Library_Publication_Recommendations {
 		if ( ! is_array( $row ) ) {
 			return null;
 		}
-		if ( ! preg_match( '/^wordpress:\d+:post:(\d+)$/', (string) ( $row['record_id'] ?? '' ), $m ) ) {
+		$record_id = (string) ( $row['record_id'] ?? '' );
+		$type      = (string) ( $row['resource_type'] ?? '' );
+		$resource  = array();
+		if ( preg_match( '/^wordpress:\d+:post:(\d+)$/', $record_id, $m ) && '' === $type ) {
+			$resource = array();
+		} elseif ( 'foundation' === $type && preg_match( '/^wordpress:\d+:sc_foundation_doc:(\d+)$/', $record_id, $m ) ) {
+			$resource = array( 'kind' => 'foundation' );
+		} elseif ( in_array( $type, array( 'method', 'guidance' ), true ) && preg_match( '/^wordpress:\d+:' . self::GUIDE_TYPE . ':(\d+)$/', $record_id, $m ) ) {
+			$resource = array( 'kind' => $type );
+		} elseif ( 'research_article' === $type && preg_match( '/^research-hub:article:(' . self::SLUG_RE . ')$/D', $record_id, $hub ) && strlen( $hub[1] ) <= 150
+			&& ( $row['research_slug'] ?? '' ) === $hub[1] ) {
+			$m        = array( $record_id, 0 );
+			$resource = array(
+				'kind'    => 'research_article',
+				'slug'    => $hub[1],
+				'version' => substr( sanitize_text_field( (string) ( $row['research_version'] ?? '' ) ), 0, 64 ),
+			);
+		} else {
 			return null;
 		}
 		$reasons = array();
 		foreach ( (array) ( $row['reasons'] ?? array() ) as $reason ) {
 			if ( ! is_array( $reason ) || ! in_array( $reason['code'] ?? '', self::REASON_CODES, true ) ) {
 				continue;
+			}
+			if ( $resource && in_array( $reason['code'], array( 'same_series', 'same_field' ), true ) ) {
+				continue; // other resource types are related on their own evidence only
 			}
 			$clean = array( 'code' => (string) $reason['code'] );
 			if ( 'shared_tags' === $clean['code'] ) {
@@ -332,7 +421,7 @@ final class SC_Library_Publication_Recommendations {
 			}
 			$reasons[] = $clean;
 		}
-		return array(
+		return $resource + array(
 			'post_id'         => (int) $m[1],
 			'score'           => (float) ( $row['score'] ?? 0 ),
 			'catalogue_mtime' => self::utc_mysql( (string) ( $row['source_updated_at'] ?? '' ) ),
@@ -401,11 +490,11 @@ final class SC_Library_Publication_Recommendations {
 	// Render-time revalidation (WordPress is the publication authority)
 	// ------------------------------------------------------------------
 
-	public static function publicly_linkable( $post, int $seed_id ): bool {
+	public static function publicly_linkable( $post, int $seed_id, string $post_type = 'post' ): bool {
 		if ( ! $post instanceof WP_Post || (int) $post->ID === $seed_id ) {
 			return false;
 		}
-		if ( 'post' !== $post->post_type || 'publish' !== $post->post_status || '' !== (string) $post->post_password ) {
+		if ( $post_type !== $post->post_type || 'publish' !== $post->post_status || '' !== (string) $post->post_password ) {
 			return false;
 		}
 		if ( function_exists( 'is_post_publicly_viewable' ) && ! is_post_publicly_viewable( $post ) ) {
@@ -446,17 +535,33 @@ final class SC_Library_Publication_Recommendations {
 		if ( ( time() - (int) $cached['fetched'] ) > self::REFRESH_AFTER || (string) ( $cached['seed_modified'] ?? '' ) !== (string) $seed->post_modified_gmt ) {
 			self::schedule_fetch( $post_id ); // stale-while-revalidate
 		}
-		$ids = array_map( static function ( $i ) { return (int) $i['post_id']; }, $cached['items'] );
+		$kinds        = self::enabled_resource_types();
+		$publications = array();
+		$resources    = array();
+		foreach ( $cached['items'] as $item ) {
+			if ( ! isset( $item['kind'] ) ) {
+				$publications[] = $item;
+			} elseif ( in_array( $item['kind'], $kinds, true ) ) {
+				$resources[] = $item;
+			}
+		}
+		$ids = array_map( static function ( $i ) { return (int) $i['post_id']; }, $publications );
 		if ( ! $ids ) {
 			return array();
 		}
-		_prime_post_caches( $ids, true, true ); // posts, their terms and meta: one query each
+		$foundation_ids = array();
+		foreach ( $resources as $item ) {
+			if ( 'research_article' !== $item['kind'] ) {
+				$foundation_ids[] = (int) $item['post_id']; // foundation documents and guides are WordPress posts
+			}
+		}
+		_prime_post_caches( array_merge( $ids, $foundation_ids ), true, true ); // posts, their terms and meta: one query each
 		self::prime_category_ancestors( array_merge( array( $post_id ), $ids ) );
 		$seed_tax  = self::taxonomy( $post_id );
 		$seed_tags = self::tag_map( $post_id );
 		$seen      = array();
 		$out       = array();
-		foreach ( $cached['items'] as $item ) {
+		foreach ( $publications as $item ) {
 			$post = get_post( (int) $item['post_id'] );
 			if ( ! self::publicly_linkable( $post, $post_id ) ) {
 				continue;
@@ -515,7 +620,343 @@ final class SC_Library_Publication_Recommendations {
 				break;
 			}
 		}
+		if ( $resources && $out ) {
+			$out = array_merge( $out, self::verified_resources( $resources, $seed, $cached, $seed_tags, $seen ) );
+		}
 		return $out;
+	}
+
+	/**
+	 * R3: other resource types for one block, each revalidated against its own authority.
+	 *
+	 * @param array<int,array<string,mixed>> $resources
+	 * @param array<string,string>          $seed_tags
+	 * @param array<string,bool>            $seen      URLs already shown
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function verified_resources( array $resources, WP_Post $seed, array $cached, array $seed_tags, array $seen ): array {
+		$hub        = null;
+		$counts     = array();
+		$out        = array();
+		$seed_mtime = (string) ( $cached['seed_catalogue_mtime'] ?? '' );
+		$seed_fresh = '' !== $seed_mtime && (string) $seed->post_modified_gmt <= $seed_mtime;
+		foreach ( $resources as $item ) {
+			$kind = (string) $item['kind'];
+			if ( ( $counts[ $kind ] ?? 0 ) >= ( self::RESOURCE_CAPS[ $kind ] ?? 0 ) ) {
+				continue;
+			}
+			$reasons = array();
+			if ( 'foundation' === $kind ) {
+				$post = get_post( (int) $item['post_id'] );
+				if ( ! self::publicly_linkable( $post, (int) $seed->ID, 'sc_foundation_doc' ) ) {
+					continue;
+				}
+				$url   = (string) get_permalink( $post );
+				$title = html_entity_decode( wp_strip_all_tags( get_the_title( $post ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				$label = __( 'Foundation document', 'sustainable-catalyst-library' );
+				$tags  = self::tag_map( (int) $post->ID );
+				$other_mtime = (string) ( $item['catalogue_mtime'] ?? '' );
+				$text_fresh  = $seed_fresh && '' !== $other_mtime && (string) $post->post_modified_gmt <= $other_mtime;
+			} elseif ( 'method' === $kind || 'guidance' === $kind ) {
+				$post = get_post( (int) $item['post_id'] );
+				// The knowledge base is the authority: re-check verification, lifecycle and type now.
+				if ( ! self::publicly_linkable( $post, (int) $seed->ID, self::GUIDE_TYPE ) || self::support_guide_kind( $post ) !== $kind ) {
+					continue;
+				}
+				$url   = (string) get_permalink( $post );
+				$title = html_entity_decode( wp_strip_all_tags( get_the_title( $post ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				$label = 'method' === $kind ? __( 'Research protocol', 'sustainable-catalyst-library' ) : __( 'Technical guidance', 'sustainable-catalyst-library' );
+				$tags  = self::tag_map( (int) $post->ID );
+				$other_mtime = (string) ( $item['catalogue_mtime'] ?? '' );
+				$text_fresh  = $seed_fresh && '' !== $other_mtime && (string) $post->post_modified_gmt <= $other_mtime;
+			} else {
+				$hub   = null === $hub ? self::hub_listed() : $hub;
+				$entry = $hub[ (string) ( $item['slug'] ?? '' ) ] ?? null;
+				if ( ! $entry ) {
+					continue; // not currently released on the Hub: never link to it
+				}
+				$url   = $entry['url'];
+				$title = $entry['title'];
+				$label = '' !== $entry['area']
+					/* translators: %s: Research Hub research area */
+					? sprintf( __( 'Research Hub article · %s', 'sustainable-catalyst-library' ), $entry['area'] )
+					: __( 'Research Hub article', 'sustainable-catalyst-library' );
+				$tags       = array();
+				$text_fresh = $seed_fresh && '' !== $entry['version'] && (string) ( $item['version'] ?? '' ) === $entry['version'];
+			}
+			foreach ( $item['reasons'] as $reason ) {
+				if ( 'shared_tags' === $reason['code'] ) {
+					$verified = array();
+					foreach ( $reason['tags'] as $tag ) {
+						$key = self::normalize_tag( $tag );
+						if ( isset( $seed_tags[ $key ], $tags[ $key ] ) ) {
+							$verified[] = $tags[ $key ];
+						}
+					}
+					if ( $verified ) {
+						$reasons[] = array( 'code' => 'shared_tags', 'tags' => $verified );
+					}
+				} elseif ( 'similar_text' === $reason['code'] && $reason['terms'] && $text_fresh ) {
+					$reasons[] = array( 'code' => 'similar_text', 'terms' => $reason['terms'] );
+				}
+			}
+			if ( ! $reasons || '' === $url || isset( $seen[ $url ] ) ) {
+				continue;
+			}
+			$seen[ $url ]    = true;
+			$counts[ $kind ] = ( $counts[ $kind ] ?? 0 ) + 1;
+			$out[]           = array(
+				'kind'    => $kind,
+				'post_id' => (int) $item['post_id'],
+				'title'   => $title,
+				'url'     => $url,
+				'label'   => $label,
+				'reasons' => array_slice( $reasons, 0, 2 ),
+			);
+		}
+		return $out;
+	}
+
+	// ------------------------------------------------------------------
+	// Research Hub listing (R3). Research is the authority; this is a short-lived copy of
+	// which articles are released right now, refreshed off the request path.
+	// ------------------------------------------------------------------
+
+	/** @return array<string,array{title:string,url:string,area:string,version:string}> slug => entry ('' list when stale or missing) */
+	public static function hub_listed(): array {
+		$stored = get_option( self::HUB_OPTION );
+		if ( ! is_array( $stored ) || ! is_array( $stored['items'] ?? null ) || ( time() - (int) ( $stored['checked'] ?? 0 ) ) > self::HUB_MAX_AGE ) {
+			return array();
+		}
+		return $stored['items'];
+	}
+
+	/**
+	 * Read the bridge's public routes in-process and keep only listed (released) articles.
+	 * On any doubt the previous copy is kept, and it expires after HUB_MAX_AGE (fail closed).
+	 *
+	 * @return array{ok:bool,state:string,listed:int}
+	 */
+	public static function refresh_hub_listing(): array {
+		if ( ! function_exists( 'rest_do_request' ) || ! function_exists( 'sc_research_bridge_article_canonical' ) ) {
+			update_option( self::HUB_OPTION, array( 'v' => 1, 'checked' => time(), 'items' => array() ), false );
+			return array( 'ok' => true, 'state' => 'bridge_not_installed', 'listed' => 0 );
+		}
+		$list = rest_do_request( new WP_REST_Request( 'GET', '/sc-research/v1/articles' ) );
+		$data = $list->is_error() ? null : $list->get_data();
+		if ( 200 !== $list->get_status() || ! is_array( $data ) || ! is_array( $data['items'] ?? null ) ) {
+			return array( 'ok' => false, 'state' => 'hub_unavailable', 'listed' => count( self::hub_listed() ) );
+		}
+		$items = array();
+		foreach ( array_slice( $data['items'], 0, self::HUB_MAX ) as $row ) {
+			$slug = is_array( $row ) ? (string) ( $row['slug'] ?? '' ) : '';
+			if ( strlen( $slug ) > 150 || ! preg_match( '/^' . self::SLUG_RE . '$/D', $slug ) || isset( $items[ $slug ] ) ) {
+				continue;
+			}
+			$one    = rest_do_request( new WP_REST_Request( 'GET', '/sc-research/v1/articles/' . $slug ) );
+			$detail = $one->is_error() ? null : $one->get_data();
+			$status = $one->get_status();
+			if ( in_array( $status, array( 404, 410 ), true ) ) {
+				continue; // withdrawn or unknown
+			}
+			if ( 200 !== $status || ! is_array( $detail ) ) {
+				return array( 'ok' => false, 'state' => 'hub_unavailable', 'listed' => count( self::hub_listed() ) );
+			}
+			if ( true !== ( $detail['listed'] ?? null ) || $slug !== ( $detail['slug'] ?? '' ) ) {
+				continue;
+			}
+			$url = (string) sc_research_bridge_article_canonical( array( 'indexable' => true, 'slug' => $slug ) );
+			if ( false === strpos( $url, 'article=' . $slug ) ) {
+				continue;
+			}
+			$items[ $slug ] = array(
+				'title'   => sanitize_text_field( (string) ( $detail['title'] ?? '' ) ),
+				'url'     => esc_url_raw( $url ),
+				'area'    => sanitize_text_field( (string) ( $detail['area']['title'] ?? '' ) ),
+				'version' => substr( sanitize_text_field( (string) ( $row['version'] ?? '' ) ), 0, 64 ),
+			);
+			if ( '' === $items[ $slug ]['title'] ) {
+				unset( $items[ $slug ] );
+			}
+		}
+		update_option( self::HUB_OPTION, array( 'v' => 1, 'checked' => time(), 'items' => $items ), false );
+		return array( 'ok' => true, 'state' => 'refreshed', 'listed' => count( $items ) );
+	}
+
+	// ------------------------------------------------------------------
+	// Knowledge-base guides and protocols (R3, owner decision 3). The knowledge base's own
+	// governance is the authority; only published, verified, research-relevant guides qualify.
+	// ------------------------------------------------------------------
+
+	/** @return array<string,mixed> the governance facts the catalogue and the scoring core use. */
+	public static function support_guide_record( WP_Post $post ): array {
+		$id    = (int) $post->ID;
+		$types = wp_get_post_terms( $id, 'scfs_article_type', array( 'fields' => 'slugs' ) );
+		$types = is_array( $types ) ? array_values( array_map( 'strval', $types ) ) : array();
+		$date  = static function ( string $key ) use ( $id ): string {
+			$v = (string) get_post_meta( $id, $key, true );
+			return preg_match( '/^\d{4}-\d{2}-\d{2}$/', $v ) ? $v : '';
+		};
+		$record = array(
+			'schema'             => self::GUIDE_SCHEMA,
+			'lifecycle'          => sanitize_key( (string) get_post_meta( $id, '_scfs_content_lifecycle', true ) ),
+			'verification_state' => sanitize_key( (string) get_post_meta( $id, '_scfs_content_verification_state', true ) ),
+			'last_verified_at'   => $date( '_scfs_content_last_verified_at' ),
+			'next_review_at'     => $date( '_scfs_content_next_review_at' ),
+			'superseded'         => absint( get_post_meta( $id, '_scfs_content_superseded_by_id', true ) ) > 0
+				|| 'superseded' === (string) get_post_meta( $id, '_scfs_content_verification_state', true ),
+			'integrity_state'    => sanitize_key( (string) get_post_meta( $id, '_scfs_integrity_state', true ) ),
+			'article_types'      => $types,
+		);
+		$record['kind'] = self::guide_kind_for_types( $types );
+		return $record;
+	}
+
+	/** A protocol is a method; otherwise any research-relevant guide type is guidance. */
+	public static function guide_kind_for_types( array $types ): ?string {
+		if ( in_array( 'research-protocol', $types, true ) ) {
+			return 'method';
+		}
+		foreach ( $types as $type ) {
+			if ( 'guidance' === ( self::GUIDE_KINDS[ $type ] ?? '' ) ) {
+				return 'guidance';
+			}
+		}
+		return null;
+	}
+
+	/** Why a guide may not be recommended (null: eligible). Same rule as the backend's support_guide_problem. */
+	public static function support_guide_problem( array $g, ?string $today = null ): ?string {
+		if ( 'published' !== ( $g['lifecycle'] ?? '' ) ) {
+			return 'guide_not_published_lifecycle';
+		}
+		if ( ! in_array( $g['verification_state'] ?? '', array( 'verified', 'verified_with_limitations' ), true ) || '' === ( $g['last_verified_at'] ?? '' ) ) {
+			return 'guide_not_verified';
+		}
+		if ( false !== ( $g['superseded'] ?? null ) ) {
+			return 'guide_superseded';
+		}
+		$next = (string) ( $g['next_review_at'] ?? '' );
+		if ( '' !== $next && $next < ( $today ?? gmdate( 'Y-m-d' ) ) ) {
+			return 'guide_review_overdue';
+		}
+		if ( ! in_array( $g['integrity_state'] ?? '', array( 'ready', 'review' ), true ) ) {
+			return 'guide_integrity';
+		}
+		if ( null === ( $g['kind'] ?? null ) ) {
+			return 'guide_type_not_research';
+		}
+		return null;
+	}
+
+	/** Live kind ('method'|'guidance') of an eligible, published, public guide; null otherwise. */
+	public static function support_guide_kind( $post ): ?string {
+		if ( ! $post instanceof WP_Post || self::GUIDE_TYPE !== $post->post_type || 'publish' !== $post->post_status ) {
+			return null;
+		}
+		$record = self::support_guide_record( $post );
+		return null === self::support_guide_problem( $record ) ? $record['kind'] : null;
+	}
+
+	public static function schedule_guide_sweep(): void {
+		if ( ! wp_next_scheduled( self::GUIDE_HOOK . '_once' ) ) {
+			wp_schedule_single_event( time() + MINUTE_IN_SECONDS, self::GUIDE_HOOK . '_once' );
+		}
+	}
+
+	/** Governance or integrity changes are often saved without save_post; re-sweep when they change. */
+	public static function guide_meta_changed( $meta_id, $object_id, $meta_key ): void {
+		unset( $meta_id );
+		if ( in_array( (string) $meta_key, self::GUIDE_META, true ) && self::GUIDE_TYPE === get_post_type( (int) $object_id ) ) {
+			self::schedule_guide_sweep();
+		}
+	}
+
+	/**
+	 * Keep the catalogue's copy of the knowledge base to eligible guides only (so the legacy and
+	 * unverified guides stay out of search as well as out of recommendations). Upserts newly
+	 * eligible or edited guides, deletes guides that stopped qualifying. Fail-safe: render-time
+	 * revalidation already hides a guide the moment it stops qualifying.
+	 *
+	 * @return array<string,mixed>
+	 */
+	public static function sweep_support_guides( bool $apply = true ): array {
+		$state   = get_option( self::GUIDE_OPTION, array() );
+		$before  = is_array( $state['ids'] ?? null ) ? array_map( 'intval', $state['ids'] ) : array();
+		$since   = (string) ( $state['swept_gmt'] ?? '' );
+		$ids     = get_posts( array(
+			'post_type'      => self::GUIDE_TYPE,
+			'post_status'    => 'publish',
+			'posts_per_page' => -1,
+			'fields'         => 'ids',
+			'orderby'        => 'ID',
+			'order'          => 'ASC',
+			'no_found_rows'  => true,
+		) );
+		$kinds    = self::guides_enabled() ? self::enabled_resource_types() : array();
+		$eligible = array();
+		$excluded = array();
+		$by_kind  = array();
+		$changed  = array();
+		foreach ( array_chunk( array_map( 'intval', $ids ), 100 ) as $chunk ) {
+			_prime_post_caches( $chunk, true, true );
+			foreach ( $chunk as $id ) {
+				$post   = get_post( $id );
+				$record = self::support_guide_record( $post );
+				$reason = self::support_guide_problem( $record );
+				if ( null === $reason && ! self::publicly_linkable( $post, 0, self::GUIDE_TYPE ) ) {
+					$reason = 'not_public';
+				}
+				if ( null === $reason && ! in_array( $record['kind'], $kinds, true ) ) {
+					$reason = 'type_not_enabled';
+				}
+				if ( null !== $reason ) {
+					$excluded[ $reason ] = ( $excluded[ $reason ] ?? 0 ) + 1;
+					continue;
+				}
+				$eligible[]                 = $id;
+				$by_kind[ $record['kind'] ] = ( $by_kind[ $record['kind'] ] ?? 0 ) + 1;
+				if ( ! in_array( $id, $before, true ) || '' === $since || (string) $post->post_modified_gmt > $since ) {
+					$changed[] = $id;
+				}
+			}
+		}
+		$remove = array_values( array_diff( $before, $eligible ) );
+		$report = array(
+			'schema'    => 'sc-library-support-guides-sweep/1.0',
+			'applied'   => false,
+			'guides'    => count( $ids ),
+			'eligible'  => count( $eligible ),
+			'by_kind'   => $by_kind,
+			'excluded'  => $excluded,
+			'upsert'    => count( $changed ),
+			'remove'    => count( $remove ),
+		);
+		if ( ! $apply ) {
+			return $report;
+		}
+		if ( ! class_exists( 'SC_Library_Python_Backend' ) || ! SC_Library_Python_Backend::configured() ) {
+			return array( 'state' => 'backend_not_configured' ) + $report;
+		}
+		$summary = $changed ? SC_Library_Python_Backend::run_bulk_sync( $changed, 'support-guides' ) : array( 'ok' => true, 'failed_record_ids' => array() );
+		$failed  = array_map( 'intval', (array) ( $summary['failed_record_ids'] ?? array() ) );
+		foreach ( $remove as $id ) {
+			SC_Library_Python_Backend::signed_request( 'DELETE', '/v1/records/' . SC_Library_Python_Backend::record_id( $id, self::GUIDE_TYPE ), '' );
+		}
+		// A failed upsert is retried next sweep (kept out of the list and the watermark not advanced past it).
+		update_option( self::GUIDE_OPTION, array(
+			'v'         => 1,
+			'ids'       => array_values( array_diff( $eligible, $failed ) ),
+			'swept_gmt' => $failed ? $since : current_time( 'mysql', true ),
+		), false );
+		$report['applied'] = true;
+		$report['failed']  = count( $failed );
+		return $report;
+	}
+
+	/** Publications in a verified item list (other resource types never count toward MIN_ITEMS). */
+	public static function publication_count( array $items ): int {
+		return count( array_filter( $items, static function ( $i ) { return ! isset( $i['kind'] ); } ) );
 	}
 
 	// ------------------------------------------------------------------
@@ -541,6 +982,8 @@ final class SC_Library_Publication_Recommendations {
 	}
 
 	public static function render( int $post_id, array $items ): string {
+		$resources = array_values( array_filter( $items, static function ( $i ) { return isset( $i['kind'] ); } ) );
+		$items     = array_values( array_filter( $items, static function ( $i ) { return ! isset( $i['kind'] ); } ) );
 		if ( count( $items ) < self::MIN_ITEMS ) {
 			return '';
 		}
@@ -558,6 +1001,20 @@ final class SC_Library_Publication_Recommendations {
 			$html .= '</li>';
 		}
 		$html .= '</ul>';
+		if ( $resources ) {
+			$sub_id = $heading_id . '-resources';
+			$html  .= '<h3 id="' . esc_attr( $sub_id ) . '" class="sc-related-publications__subtitle">' . esc_html__( 'Related research resources', 'sustainable-catalyst-library' ) . '</h3>';
+			$html  .= '<ul class="sc-related-publications__list sc-related-publications__list--resources" aria-labelledby="' . esc_attr( $sub_id ) . '">';
+			foreach ( $resources as $item ) {
+				$why   = implode( ' · ', array_filter( array_map( array( __CLASS__, 'reason_text' ), $item['reasons'] ) ) );
+				$html .= '<li class="sc-related-publications__item sc-related-publications__item--' . esc_attr( sanitize_html_class( $item['kind'] ) ) . '">';
+				$html .= '<a class="sc-related-publications__link" href="' . esc_url( $item['url'] ) . '">' . esc_html( $item['title'] ) . '</a>';
+				$html .= '<span class="sc-related-publications__meta sc-related-publications__type">' . esc_html( $item['label'] ) . '</span>';
+				$html .= '<span class="sc-related-publications__why"><span class="sc-related-publications__why-label">' . esc_html__( 'Why:', 'sustainable-catalyst-library' ) . '</span> ' . esc_html( $why ) . '</span>';
+				$html .= '</li>';
+			}
+			$html .= '</ul>';
+		}
 		$html .= '<p class="sc-related-publications__note">' . esc_html__( 'Suggested from shared topics, series and subject matter. The same suggestions are shown to every reader; nothing about your visit is recorded.', 'sustainable-catalyst-library' ) . '</p>';
 		$html .= '</aside>';
 		return $html;
@@ -599,8 +1056,9 @@ final class SC_Library_Publication_Recommendations {
 		if ( ! $post_id || ! self::field_allowed( $post_id ) ) {
 			return '';
 		}
-		self::enqueue_style_now();
-		return self::render( $post_id, self::items_for_post( $post_id, max( self::MIN_ITEMS, min( self::LIMIT, absint( $atts['limit'] ) ) ) ) );
+		$items = self::items_for_post( $post_id, max( self::MIN_ITEMS, min( self::LIMIT, absint( $atts['limit'] ) ) ) );
+		self::enqueue_style_now( self::publication_count( $items ) < count( $items ) );
+		return self::render( $post_id, $items );
 	}
 
 	public static function enqueue_inline_style(): void {
@@ -612,18 +1070,25 @@ final class SC_Library_Publication_Recommendations {
 			return;
 		}
 		// Styles only when a block will render, so pages without one stay byte-identical.
-		if ( count( self::items_for_post( $post_id ) ) >= self::MIN_ITEMS ) {
-			self::enqueue_style_now();
+		$items = self::items_for_post( $post_id );
+		if ( self::publication_count( $items ) >= self::MIN_ITEMS ) {
+			self::enqueue_style_now( self::publication_count( $items ) < count( $items ) );
 		}
 	}
 
-	private static function enqueue_style_now(): void {
+	private static function enqueue_style_now( bool $resources = false ): void {
 		if ( wp_style_is( self::STYLE_HANDLE, 'enqueued' ) ) {
 			return;
 		}
 		wp_register_style( self::STYLE_HANDLE, false, array(), self::VERSION );
 		wp_enqueue_style( self::STYLE_HANDLE );
-		wp_add_inline_style( self::STYLE_HANDLE, self::css() );
+		wp_add_inline_style( self::STYLE_HANDLE, self::css() . ( $resources ? self::resource_css() : '' ) );
+	}
+
+	/** R3 styles, added only to pages whose block shows a research resource. */
+	public static function resource_css(): string {
+		return '.sc-related-publications__subtitle{margin:18px 0 10px;font-size:1rem;line-height:1.3;color:var(--scrp-ink)}'
+			. '.sc-related-publications__type{color:var(--scrp-red)}';
 	}
 
 	/** Scoped styles in the Publications visual language (no extra HTTP request). */
@@ -664,7 +1129,31 @@ if ( defined( 'WP_CLI' ) && WP_CLI && ! class_exists( 'SC_Library_Publication_Re
 				'fields'         => null === $fields ? '*' : $fields,
 				'cached_posts'   => $count,
 				'next_prefill'   => wp_next_scheduled( SC_Library_Publication_Recommendations::PREFILL_HOOK ),
+				'resource_types' => SC_Library_Publication_Recommendations::enabled_resource_types(),
+				'hub_listed'     => count( SC_Library_Publication_Recommendations::hub_listed() ),
+				'guides'         => SC_Library_Publication_Recommendations::guides_enabled() ? SC_Library_Publication_Recommendations::sweep_support_guides( false ) : 'disabled',
 			), JSON_PRETTY_PRINT ) );
+		}
+
+		/**
+		 * Report (default) or apply the knowledge-base guide catalogue sweep (R3, decision 3).
+		 *
+		 * [--apply]
+		 * : Upsert eligible guides to the catalogue and remove ones that no longer qualify.
+		 *
+		 * @subcommand guides-sync
+		 */
+		public function guides_sync( $args, $assoc ) {
+			WP_CLI::log( wp_json_encode( SC_Library_Publication_Recommendations::sweep_support_guides( ! empty( $assoc['apply'] ) ), JSON_PRETTY_PRINT ) );
+		}
+
+		/**
+		 * Refresh the Research Hub listing now (R3; reads the Research bridge's public routes).
+		 *
+		 * @subcommand hub-refresh
+		 */
+		public function hub_refresh( $args, $assoc ) {
+			WP_CLI::log( wp_json_encode( SC_Library_Publication_Recommendations::refresh_hub_listing() ) );
 		}
 
 		/**
@@ -697,6 +1186,9 @@ if ( defined( 'WP_CLI' ) && WP_CLI && ! class_exists( 'SC_Library_Publication_Re
 		public function purge( $args, $assoc ) {
 			$deleted = delete_post_meta_by_key( SC_Library_Publication_Recommendations::CACHE_META ) ? 'all' : 0;
 			wp_clear_scheduled_hook( SC_Library_Publication_Recommendations::PREFILL_HOOK );
+			wp_clear_scheduled_hook( SC_Library_Publication_Recommendations::HUB_HOOK );
+			wp_clear_scheduled_hook( SC_Library_Publication_Recommendations::GUIDE_HOOK );
+			delete_option( SC_Library_Publication_Recommendations::HUB_OPTION );
 			wp_cache_flush();
 			WP_CLI::success( "deleted {$deleted} cache rows" );
 		}
