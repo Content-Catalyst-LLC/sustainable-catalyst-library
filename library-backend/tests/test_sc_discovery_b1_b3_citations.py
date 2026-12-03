@@ -111,3 +111,11 @@ def test_hubs_text_only_and_recommendations_are_excluded():
     assert r["hubs"] == ["doi:10.1/h"] and r["coupling"]["pairs"] == 0
     assert r["foundational_works"][0] == {"work": "doi:10.1/h", "citing_publications": 3}
     assert shared_reference_measures(data, min_shared=1) == shared_reference_measures(data, min_shared=1)
+
+
+def test_url_identity_folds_scheme_and_www_but_keeps_path_case():
+    from app.citation_graph import reference_identity
+    ident = lambda v: reference_identity({"identifier_type": "url", "identifier_value": v})
+    assert ident("http://www.IMF.org/en/Publications/GFSR") == ident("https://imf.org/en/Publications/GFSR")
+    assert ident("https://imf.org/en/Publications/GFSR") != ident("https://imf.org/en/publications/gfsr")
+    assert reference_identity({"identifier_type": "doi", "identifier_value": "10.1000/ABC"}) == "doi:10.1000/abc"

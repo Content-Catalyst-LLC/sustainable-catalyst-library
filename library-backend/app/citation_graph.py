@@ -450,10 +450,13 @@ def reference_identity(row: dict[str, Any]) -> str | None:
     if row.get("cited_record_id"):
         return f"record:{row['cited_record_id']}"
     kind = str(row.get("identifier_type") or "")
-    value = str(row.get("identifier_value") or "").strip().lower()
+    value = str(row.get("identifier_value") or "").strip()
     if kind == "url" and value:
-        # Stored URLs keep scheme and host as declared; for overlap, http/https and a leading "www." name one resource.
-        return "url:" + re.sub(r"^https?://(?:www\.)?", "", value)
+        # http/https and a leading "www." name one resource. Paths stay case-sensitive (RFC 3986 3.3): merging
+        # /Publications/GFSR with /publications/gfsr would be a guess, and identities are never guessed.
+        m = re.match(r"^https?://(?:www\.)?([^/?#]+)(.*)$", value, re.I)
+        return "url:" + (m.group(1).lower() + m.group(2) if m else value)
+    value = value.lower()
     if kind in {"doi", "pmid", "pmcid", "isbn", "issn", "arxiv"} and value:
         return f"{kind}:{value}"
     return None

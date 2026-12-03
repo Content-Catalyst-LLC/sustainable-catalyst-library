@@ -28,7 +28,7 @@ reference text alone (`identifier_type="other"`, unresolved). Text-only referenc
 |---|---|---|
 | Citing publications with identified references | 1,987 | 1,987 |
 | `cites` DOI / URL / text | 2,783 / 15,295 / 8,098 | 2,786 / 15,309 / 8,098 (rows per entry; DOI fix) |
-| Coupling pairs, ≥ 1 shared / ≥ 2 shared | 22,193 / 7,144 | 22,220 / 7,149 |
+| Coupling pairs, ≥ 1 shared / ≥ 2 shared | 22,193 / 7,144 | 22,193 / 7,144 (identical after keeping URL path case; full explanation in the stacked D-D PR) |
 | Hub works (> 50 citers) | 5 | the same 5 |
 
 ## Interpretation guardrails
