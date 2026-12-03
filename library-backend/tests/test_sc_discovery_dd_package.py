@@ -27,7 +27,7 @@ def test_maps_and_citations_use_the_package_functions():
 def test_package_version_is_pinned_in_requirements():
     from pathlib import Path
     req = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text()
-    assert "./packages/sc-library-analysis" in req and sc_library_analysis.__version__ == "2.1.0"
+    assert "./packages/sc-library-analysis" in req and sc_library_analysis.__version__ == "2.2.0"
 
 
 def test_research_synthesis_is_library_internal():

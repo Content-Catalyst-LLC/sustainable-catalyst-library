@@ -24,6 +24,8 @@ a database, settings, the clock, the network, the file system or the environment
 so private Workspace project context passed to it cannot leave the Workspace process. Standard library only;
 Python 3.10 to 3.13.
 
+**One optional dependency.** `pip install 'sc-library-analysis[communities]'` adds NetworkX 3.7 (pinned; Python 3.12+), used only by `topic_communities` for Leiden and imported lazily. Without it, everything else works, the connected-components baseline works, and Leiden raises `CommunityMethodUnavailable` (or falls back explicitly when asked).
+
 ## Modules
 
 | Module | Origin | Main entry points |
@@ -34,6 +36,7 @@ Python 3.10 to 3.13.
 | `corpus_topic_maps` | Library corpus and knowledge maps | `_multi_publication_analysis` (topic Jaccard, union-find regions), `_knowledge_terrain_analysis`, `_linked_visual_query_analysis` |
 | `shared_references` | SC-DISCOVERY-01 B3 | `shared_reference_measures`, `reference_identity` |
 | `topic_map_evaluation` | SC-DISCOVERY-01 B7 | `nmi`, `ari`, `purity`, `imbalance`, `pair_analysis`, `evaluate_partition`, `compare_partitions`, `publication_partition` |
+| `topic_communities` | SC-DISCOVERY-01 D-J | `detect_topic_communities` (Leiden with stability and secondary memberships; connected-components baseline), `pair_evidence` |
 | `core_conformance` | SC-DISCOVERY-01 M1 | `provider_profile`, `provider_run`, `shared_reference_network`, `topic_region_network`, `map_relation`, `evidence_context_export`, `gap_promotion_payload` |
 
 Research synthesis (Library 6.20) is **not** in the package. It stays inside the Library for its existing routes;
@@ -50,6 +53,7 @@ Pinned to Core commit `59b8444365525a58fd4f6a7e29a20d712769e1a2` (v4.21.0).
 | topic regions | community detection run (`connected-components`) and community assignments |
 | evidence-matrix links | relation mapping records, evidence anchors; evidence-context links only with a human review |
 | accepted gap candidates | `add_gap` payload for cross-study synthesis evidence gaps |
+| topic communities (D-J), Leiden or baseline | edge projections, snapshot, analysis run, `CommunityDetectionRun` (kind, parameters, seed), `CommunityAssignment` (stability as `membership_score`) via `topic_community_network` |
 | topic-map evaluation (B7) | `EvaluationMetricDefinition` / `EvaluationMetricResult` (AI evaluation benchmark contract), direction `informational` |
 
 Safeguards: edges are always `candidate`; nothing is promoted or treated as evidence; times and versions are
@@ -71,7 +75,8 @@ The provider is **not** registered in any running Core.
 
 Semantic versioning in `pyproject.toml` and `sc_library_analysis.__version__`. 2.0.0 removed research synthesis
 (breaking) and added `core_conformance`. 2.1.0 added `topic_map_evaluation` and an optional topic-region threshold
-parameter (default unchanged). Workspace pins an exact Library commit:
+parameter (default unchanged). 2.2.0 added `topic_communities`, the `communities` extra and `topic_community_network`; the
+corpus maps' default method is unchanged. Workspace pins an exact Library commit:
 
 ```
 sc-library-analysis @ https://github.com/Content-Catalyst-LLC/sustainable-catalyst-library/archive/<commit>.tar.gz#subdirectory=library-backend/packages/sc-library-analysis
