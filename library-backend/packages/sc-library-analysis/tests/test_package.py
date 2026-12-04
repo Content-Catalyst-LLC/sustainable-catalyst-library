@@ -8,6 +8,8 @@ import ast
 import json
 import re
 import sys
+
+import pytest
 from pathlib import Path
 
 import sc_library_analysis as pkg
@@ -32,10 +34,19 @@ def test_version_matches_distribution_metadata():
     assert set(pkg.MODULES) == {p.stem for p in ROOT.glob("*.py") if p.stem != "__init__"}
 
 
+# The single permitted non-standard import: NetworkX, optional (extra ``communities``), imported lazily inside a
+# function of topic_communities.py only, so every other consumer needs nothing beyond the standard library.
+OPTIONAL_LAZY = {("topic_communities.py", "networkx")}
+
+
 def test_standard_library_only_and_no_io():
     stdlib = set(sys.stdlib_module_names) | {"__future__"}
     for path in ROOT.glob("*.py"):
         tree = ast.parse(path.read_text())
+        for node in tree.body:  # module-level imports must always be standard library
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and not getattr(node, "level", 0):
+                for name in ([a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]):
+                    assert name.split(".")[0] in stdlib or name.startswith("sc_library_analysis"), f"{path.name} imports {name} at module level"
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 names = [a.name for a in node.names]
@@ -49,6 +60,8 @@ def test_standard_library_only_and_no_io():
                 continue
             for name in names:
                 top = name.split(".")[0]
+                if (path.name, top) in OPTIONAL_LAZY:
+                    continue
                 assert top in stdlib or top == "sc_library_analysis", f"{path.name} imports {name}"
                 assert top not in FORBIDDEN, f"{path.name} imports {name}"
 
@@ -231,3 +244,173 @@ def test_publication_partition_counts_untagged_and_spanning_publications():
     part = tme.publication_partition(analysis, {"p1": ["t1", "t2", "t3"], "p2": ["t3"], "p3": [], "p4": ["t1", "t3"]})
     assert part["assignment"] == {"p1": "region:1", "p2": "region:2", "p4": "region:1"}  # tie goes to the larger region
     assert part["publications_without_region"] == 1 and part["publications_spanning_several_regions"] == 2
+
+
+# ------------------------------------------------------------------------------------------------ D-J topic communities
+
+from sc_library_analysis import topic_communities as tc  # noqa: E402
+
+
+def _cooc_edges(pub_topics, basis="publication-topic-cooccurrence"):
+    from collections import Counter
+    from itertools import combinations
+    c = Counter()
+    for ts in pub_topics.values():
+        for a, b in combinations(sorted(set(ts)), 2):
+            c[(a, b)] += 1
+    return [{"source": a, "target": b, "relationship_basis": basis, "evidence_count": n} for (a, b), n in sorted(c.items())]
+
+
+TWO_GROUPS = {**{f"a{i}": ["t:a1", "t:a2", "t:a3"] for i in range(4)}, **{f"b{i}": ["t:b1", "t:b2", "t:b3"] for i in range(4)},
+              "bridge": ["t:a1", "t:b1"], "mostly-a": ["t:a1", "t:a2", "t:a3", "t:b2"], "untagged": []}
+
+
+def test_components_baseline_reproduces_existing_topic_regions():
+    edges = _cooc_edges(TWO_GROUPS) + [{"source": "t:a1", "target": "t:a2", "relationship_basis": "source-span-cooccurrence", "evidence_count": 9}]
+    nodes = {t: {"kind": "topic"} for ts in TWO_GROUPS.values() for t in ts}
+    nodes.update({p: {"kind": "publication"} for p in TWO_GROUPS})
+    meta = [{"source": p, "target": t, "relationship_basis": "metadata-association"} for p, ts in TWO_GROUPS.items() for t in ts]
+    for th in (1, 2, 3):
+        existing = corpus_topic_maps._multi_publication_analysis(nodes, edges + meta, {p: {} for p in TWO_GROUPS}, min_cooccurrence_evidence=th)
+        ours = tc.detect_topic_communities(TWO_GROUPS, edges, method="connected-components", min_cooccurrence=th)
+        assert sorted(sorted(r["topic_ids"]) for r in existing["topic_regions"]) == sorted(c["topic_ids"] for c in ours["communities"])
+
+
+def test_memberships_keep_untagged_spanning_and_secondary_visible():
+    out = tc.detect_topic_communities(TWO_GROUPS, _cooc_edges(TWO_GROUPS), method="connected-components", min_cooccurrence=2)
+    assert out["publications_without_topics"] == ["untagged"] and out["summary"]["publications_without_topics"] == 1
+    m = out["publication_memberships"]
+    assert "untagged" not in m and m["bridge"]["spans_communities"] and m["bridge"]["secondary"]
+    assert m["mostly-a"]["primary_share"] == 0.75  # three of four topics in group a
+    assert [x["share"] for x in m["mostly-a"]["secondary"]] == [0.25]  # one in four meets the default 0.25 threshold
+    strict = tc.detect_topic_communities(TWO_GROUPS, _cooc_edges(TWO_GROUPS), method="connected-components",
+                                         min_cooccurrence=2, min_secondary_share=0.5)
+    assert strict["publication_memberships"]["mostly-a"]["secondary"] == [] and strict["publication_memberships"]["mostly-a"]["spans_communities"]
+    assert out["guardrails"]["promoted_to_knowledge_graph"] is False and out["limitations"]
+    assert out["method"]["used"] == "connected-components" and out["stability_seeds"] == []
+
+
+def test_leiden_without_networkx_fails_clearly_or_falls_back_explicitly(monkeypatch):
+    import sys as _sys
+    monkeypatch.setitem(_sys.modules, "networkx", None)  # import networkx -> ImportError
+    with pytest.raises(tc.CommunityMethodUnavailable):
+        tc.detect_topic_communities(TWO_GROUPS, _cooc_edges(TWO_GROUPS))
+    out = tc.detect_topic_communities(TWO_GROUPS, _cooc_edges(TWO_GROUPS), fallback_to_components=True)
+    assert out["method"]["requested"] == "leiden" and out["method"]["used"] == "connected-components"
+    assert "communities" in out["method"]["fallback_reason"]
+
+
+def test_leiden_separates_groups_records_seeds_and_stability():
+    pytest.importorskip("networkx")
+    out = tc.detect_topic_communities(TWO_GROUPS, _cooc_edges(TWO_GROUPS), resolution=1.0, stability_runs=5, seed=3)
+    of = {t: m["community"] for t, m in out["topic_memberships"].items()}
+    assert of["t:a1"] == of["t:a2"] == of["t:a3"] != of["t:b1"] == of["t:b2"] == of["t:b3"]
+    assert out["seed"] == 3 and out["stability_seeds"] == [3, 4, 5, 6, 7] and out["method"]["kind"] == "leiden"
+    assert all(m["stability"] == 1.0 for m in out["topic_memberships"].values())  # clear structure: always the same
+    assert out == tc.detect_topic_communities(TWO_GROUPS, _cooc_edges(TWO_GROUPS), resolution=1.0, stability_runs=5, seed=3)
+
+
+def test_leiden_reproducible_across_processes_and_hash_seeds():
+    """Same input, method, parameters and seed give identical output in fresh interpreters with different hash seeds."""
+    pytest.importorskip("networkx")
+    import os
+    import subprocess
+    script = (
+        "import json, random\n"
+        "from sc_library_analysis import topic_communities as tc\n"
+        "rng = random.Random(5); pubs = {}\n"
+        "for i in range(400):\n"
+        "    g = rng.randrange(8); pubs[f'p{i}'] = sorted({f't{g}-{rng.randrange(12)}' for _ in range(4)} | {f't{rng.randrange(8)}-{rng.randrange(12)}'})\n"
+        "from collections import Counter\nfrom itertools import combinations\nc = Counter()\n"
+        "for ts in pubs.values():\n    c.update(combinations(sorted(ts), 2))\n"
+        "edges = [{'source': a, 'target': b, 'relationship_basis': 'publication-topic-cooccurrence', 'evidence_count': n} for (a, b), n in c.items()]\n"
+        "out = tc.detect_topic_communities(pubs, edges, stability_runs=3)\n"
+        "print(json.dumps(out, sort_keys=True))\n")
+    outs = {subprocess.run([sys.executable, "-c", script], env={**os.environ, "PYTHONHASHSEED": h},
+                           capture_output=True, text=True, check=True).stdout for h in ("0", "1", "12345")}
+    assert len(outs) == 1
+
+
+# ------------------------------------------------------------------ community_graph (shared graph adapter, D-J / X1)
+from sc_library_analysis import community_graph as cgraph  # noqa: E402
+
+
+def _graph_inputs(method="connected-components", **kw):
+    edges = _cooc_edges(TWO_GROUPS)
+    result = tc.detect_topic_communities(TWO_GROUPS, edges, method=method, min_cooccurrence=2, **kw)
+    return result, tc.pair_evidence(edges), {t: t.split(":")[1].upper() for ts in TWO_GROUPS.values() for t in ts}
+
+
+def _by_id(graph):
+    return {n["id"]: n for n in graph["nodes"]}
+
+
+def test_community_graph_reads_the_result_and_never_recomputes():
+    result, evidence, labels = _graph_inputs()
+    before = json.dumps(result, sort_keys=True)
+    cid = result["topic_memberships"]["t:a1"]["community"]
+    g = cgraph.community_graph(result, evidence, community=cid, publication_topics=TWO_GROUPS, topic_labels=labels)
+    assert json.dumps(result, sort_keys=True) == before  # input untouched
+    nodes = _by_id(g)
+    assert {n["community"] for n in g["nodes"] if n["kind"] == "topic"} == {cid}  # topics shown are the result's members
+    assert {n for n, x in nodes.items() if x["kind"] == "topic"} == {"t:a1", "t:a2", "t:a3"}
+    assert g == cgraph.community_graph(result, evidence, community=cid, publication_topics=TWO_GROUPS, topic_labels=labels)
+    with pytest.raises(ValueError):
+        cgraph.community_graph(result, evidence, community="community:999", publication_topics=TWO_GROUPS, topic_labels=labels)
+
+
+def test_community_graph_contract_fields_and_safeguards():
+    result, evidence, labels = _graph_inputs()
+    cid = result["topic_memberships"]["t:a1"]["community"]
+    g = cgraph.community_graph(result, evidence, community=cid, publication_topics=TWO_GROUPS, topic_labels=labels)
+    assert g["schema"] == "sc-shared-research-graph/1.0" and g["contractRevision"] == "1.1"
+    assert all(e["explicit"] is False for e in g["edges"])  # every relationship is inferred
+    co = [e for e in g["edges"] if e["relation"] == cgraph.REL_COOCCURS]
+    assert co and all(isinstance(e["weight"], int) and e["evidenceStrength"] in cgraph.STRENGTHS for e in co)
+    assert all(e["directed"] is False for e in co)  # co-occurrence is symmetric
+    assert {(e["source"], e["target"]): e["weight"] for e in co}[("t:a1", "t:a2")] == evidence[("t:a1", "t:a2")]
+    assert g["guardrails"]["promoted_to_knowledge_graph"] is False and g["guardrails"]["promotedToKnowledgeGraph"] is False
+    assert g["limitations"] == result["limitations"]
+    assert g["analysis"]["inputFingerprintSha256"] == result["input_fingerprint_sha256"]
+    assert g["semantics"]["membershipStability"] == "not measured for this method"
+    # the baseline claims no stability, so nothing is marked uncertain and no stability is invented
+    assert all(n.get("membershipStability") is None and n.get("uncertain") is False for n in g["nodes"] if n["kind"] == "topic")
+    assert {c["id"] for c in g["communities"]} >= {cid}
+
+
+def test_community_graph_shows_primary_and_secondary_memberships():
+    result, evidence, labels = _graph_inputs()
+    a = result["topic_memberships"]["t:a1"]["community"]
+    b = result["topic_memberships"]["t:b1"]["community"]
+    g = cgraph.community_graph(result, evidence, community=b, publication_topics=TWO_GROUPS, topic_labels=labels)
+    nodes = _by_id(g)
+    bridge = nodes.get("publication:bridge") or nodes.get("publication:mostly-a")
+    assert bridge is not None and bridge["secondaryCommunities"]
+    rels = {(e["source"], e["target"], e["relation"]) for e in g["edges"]}
+    assert (bridge["id"], b, cgraph.REL_SECONDARY) in rels or (bridge["id"], b, cgraph.REL_PRIMARY) in rels
+    assert (b, a, cgraph.REL_ADJACENT) in rels or (a, b, cgraph.REL_ADJACENT) in rels or not any(
+        e["relation"] == cgraph.REL_ADJACENT for e in g["edges"])
+
+
+def test_community_overview_selects_by_project_publications():
+    result, evidence, labels = _graph_inputs()
+    g = cgraph.community_overview_graph(result, evidence, publication_topics=TWO_GROUPS, topic_labels=labels,
+                                        publications=["bridge", "not-in-corpus"], product="workspace")
+    nodes = _by_id(g)
+    m = result["publication_memberships"]["bridge"]
+    assert set(n for n, x in nodes.items() if x["kind"] == "community") == {m["primary"], *[x["community"] for x in m["secondary"]]}
+    assert "publication:bridge" in nodes and "publication:not-in-corpus" not in nodes
+    assert g["sourceProduct"] == "workspace" and all(e["explicit"] is False for e in g["edges"])
+
+
+def test_community_graph_marks_unstable_members_uncertain():
+    pytest.importorskip("networkx")
+    result, evidence, labels = _graph_inputs(method="leiden", resolution=1.0, stability_runs=3)
+    # make one topic's recorded stability low and check the adapter reflects it, without changing the partition
+    result["topic_memberships"]["t:a2"]["stability"] = 0.2
+    cid = result["topic_memberships"]["t:a2"]["community"]
+    g = cgraph.community_graph(result, evidence, community=cid, publication_topics=TWO_GROUPS, topic_labels=labels)
+    nodes = _by_id(g)
+    assert nodes["t:a2"]["uncertain"] is True and nodes["t:a2"]["membershipStability"] == 0.2
+    assert all(e["uncertain"] for e in g["edges"] if e["relation"] == cgraph.REL_COOCCURS and "t:a2" in (e["source"], e["target"]))
+    assert g["semantics"]["uncertainBelow"] == cgraph.UNCERTAIN_BELOW

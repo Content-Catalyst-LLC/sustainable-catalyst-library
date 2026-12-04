@@ -75,6 +75,8 @@ CAPABILITIES = (
      ["sc-library-corpus-graph"], ["sc-library-topic-regions", NETWORK_CONTRACT]),
     ("shared-reference-measures", "bibliographic coupling and co-citation", "statistical",
      ["sc-library-citations"], ["sc-library-shared-reference-measures/1.0", NETWORK_CONTRACT]),
+    ("topic-communities", "topic communities: Leiden modularity (optional networkx) with stability and secondary memberships; connected-components baseline",
+     "statistical", ["sc-library-topic-cooccurrence"], ["sc-library-topic-communities/1.0", NETWORK_CONTRACT]),
     ("topic-map-evaluation", "agreement of a topic-map partition with reference classifications (NMI, ARI, purity)",
      "statistical", ["sc-library-topic-regions", "sc-library-reference-classifications"],
      ["sc-library-topic-map-evaluation/1.0", BENCHMARK_CONTRACT]),
@@ -529,3 +531,69 @@ def topic_map_evaluation_metrics(evaluation: dict[str, Any]) -> dict[str, Any]:
             })
     return {"contract": BENCHMARK_CONTRACT, "core_commit": CORE_COMMIT,
             "metric_definitions": definitions, "metric_results": results}
+
+
+# ---------------------------------------------------------------------------------------------- topic communities (D-J)
+
+def topic_community_network(result: dict[str, Any], cooccurrence_edges: list[dict[str, Any]], *, input_ref: str,
+                            run_at: str) -> dict[str, Any]:
+    """Any ``topic_communities`` result (Leiden or the connected-components baseline) as Core objects.
+
+    Reuses the network adapters above: qualifying co-occurrence pairs become candidate edge projections in one immutable
+    snapshot; the run is a Core ``CommunityDetectionRun`` with the method's own ``algorithm_kind``, explicit
+    parameters, the recorded seed and the input fingerprint; each topic in the snapshot gets a
+    ``CommunityAssignment`` whose ``membership_score`` is its stability (when stability was measured). Topics without
+    a qualifying edge cannot enter a Core snapshot and are counted, not dropped silently. Publication memberships stay
+    in the Library result: Core assignments describe snapshot entities. Nothing is promoted.
+    """
+    from .topic_communities import CONTRACT, pair_evidence
+    if result.get("schema") != CONTRACT:
+        raise ValueError(f"expected {CONTRACT}")
+    threshold = result["parameters"]["min_cooccurrence"]
+    edges = [_edge("topic-cooccurrence", a, b, float(n),
+                   "largest documented co-occurrence count among the co-occurrence bases (evidence count); inferred topic proximity, not evidence",
+                   [input_ref], {"evidence_count": n})
+             for (a, b), n in sorted(pair_evidence(cooccurrence_edges).items()) if n >= threshold]
+    method = result["method"]
+    params = {**result["parameters"], "stability_runs": len(result["stability_seeds"]) or 1,
+              "min_secondary_share": result["min_secondary_share"],
+              "input_fingerprint_sha256": result["input_fingerprint_sha256"]}
+    structure = _snapshot_and_run("topic-cooccurrence", edges, input_ref=input_ref, algorithm=method["name"],
+                                  parameters=params, run_at=run_at)
+    out = {"contract": NETWORK_CONTRACT, "core_commit": CORE_COMMIT, **structure,
+           "community_detection_run": None, "community_assignments": [], "topics_outside_snapshot": 0,
+           "guardrails": dict(result["guardrails"])}
+    snap = structure["structure_snapshot"]
+    if not snap:
+        out["topics_outside_snapshot"] = len(result["topic_memberships"])
+        return out
+    run_id = _id("topic-community-run", {"snapshot": snap["network_structure_snapshot_id"], "params": params,
+                                          "seed": result["seed"], "method": method["kind"]})
+    out["community_detection_run"] = {
+        "community_detection_run_id": run_id, "network_structure_snapshot_ref": snap["network_structure_snapshot_id"],
+        "network_analysis_policy_ref": network_policy()["network_analysis_policy_id"],
+        "algorithm_kind": method["kind"], "algorithm_name": method["name"],
+        "algorithm_version": method["implementation_version"], "parameters": params, "random_seed": result["seed"],
+        "run_at": run_at, "provenance_refs": [input_ref], "community_detection_is_descriptive_partitioning": True,
+        "detected_community_is_not_affiliation": True,
+        "metadata": {"metric": method["metric"], "pinned_version": method["pinned_version"],
+                     "requested_method": method["requested"], "fallback_reason": method["fallback_reason"],
+                     "stability_seeds": result["stability_seeds"], "package_version": PACKAGE_VERSION},
+    }
+    in_snapshot = set(snap["entity_refs"])
+    semantics = result.get("stability_semantics")
+    for topic, m in sorted(result["topic_memberships"].items()):
+        if topic not in in_snapshot:
+            out["topics_outside_snapshot"] += 1
+            continue
+        score = m["stability"] if semantics else None
+        out["community_assignments"].append({
+            "community_assignment_id": _id("topic-community-assignment", [run_id, topic]),
+            "community_detection_run_ref": run_id, "network_structure_snapshot_ref": snap["network_structure_snapshot_id"],
+            "entity_ref": topic, "community_id": m["community"],
+            "membership_score": score, "membership_score_semantics": semantics if score is not None else None,
+            "provenance_refs": [input_ref], "community_membership_is_not_affiliation": True,
+            "community_membership_is_not_identity": True, "community_membership_is_not_coordination": True,
+            "metadata": {"inferred_topic_relationship": True},
+        })
+    return out

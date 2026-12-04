@@ -95,6 +95,24 @@
      "supports_units": false
     },
     {
+     "capability_id": "sc-library:capability:topic-communities",
+     "engine_kind": "statistical",
+     "input_types": [
+      "sc-library-topic-cooccurrence"
+     ],
+     "operation": "topic communities: Leiden modularity (optional networkx) with stability and secondary memberships; connected-components baseline",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-topic-communities/1.0",
+      "sc.core.network-structure-community-motif-intelligence.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    },
+    {
      "capability_id": "sc-library:capability:topic-map-evaluation",
      "engine_kind": "statistical",
      "input_types": [
@@ -129,7 +147,7 @@
    "provider_registry_ref": null,
    "reference_profile_only": true,
    "registry_binding_state": "proposed",
-   "runtime_or_service_version": "sc-library-analysis 2.1.0"
+   "runtime_or_service_version": "sc-library-analysis 2.3.0"
   },
   {
    "capabilities": [
@@ -224,6 +242,24 @@
      "supports_units": false
     },
     {
+     "capability_id": "sc-library:capability:topic-communities",
+     "engine_kind": "statistical",
+     "input_types": [
+      "sc-library-topic-cooccurrence"
+     ],
+     "operation": "topic communities: Leiden modularity (optional networkx) with stability and secondary memberships; connected-components baseline",
+     "output_is_not_automatically_evidence": true,
+     "output_requires_provenance": true,
+     "output_types": [
+      "sc-library-topic-communities/1.0",
+      "sc.core.network-structure-community-motif-intelligence.v1"
+     ],
+     "supports_assumptions": true,
+     "supports_exact_arithmetic": false,
+     "supports_seed_control": false,
+     "supports_units": false
+    },
+    {
      "capability_id": "sc-library:capability:topic-map-evaluation",
      "engine_kind": "statistical",
      "input_types": [
@@ -258,7 +294,7 @@
    "provider_registry_ref": null,
    "reference_profile_only": true,
    "registry_binding_state": "proposed",
-   "runtime_or_service_version": "sc-library-analysis 2.1.0"
+   "runtime_or_service_version": "sc-library-analysis 2.3.0"
   }
  ]
 }

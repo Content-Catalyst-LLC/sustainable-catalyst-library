@@ -4,10 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sc-library-analysis"
-version = "2.1.0"
+version = "2.3.0"
 description = "Library specialist corpus and bibliometric analysis, conformant to Platform Core contracts"
 requires-python = ">=3.10"
 dependencies = []
+
+[project.optional-dependencies]
+# Leiden topic communities only (D-J). Pinned; NetworkX 3.7 needs Python 3.12+. Without it the
+# connected-components baseline still works and Leiden raises CommunityMethodUnavailable.
+communities = ["networkx==3.7; python_version >= '3.12'"]
 
 [tool.setuptools.packages.find]
 where = ["."]

@@ -344,3 +344,51 @@ def test_topic_map_evaluation_metrics():
 
 def schema_file(name: str) -> dict:
     return json.loads((CORE / "schemas" / f"{name}.schema.json").read_text())
+
+
+# ------------------------------------------------------------------------------------------------ D-J topic communities
+
+from sc_library_analysis import topic_communities as tcm  # noqa: E402
+
+COMMUNITY_PUBS = {**{f"a{i}": ["t:a1", "t:a2", "t:a3"] for i in range(4)}, **{f"b{i}": ["t:b1", "t:b2", "t:b3"] for i in range(4)},
+                  "bridge": ["t:a1", "t:b1"], "untagged": [], "lonely": ["t:solo"]}
+
+
+def _community_edges():
+    from collections import Counter
+    from itertools import combinations
+    c = Counter(pair for ts in COMMUNITY_PUBS.values() for pair in combinations(sorted(ts), 2))
+    return [{"source": a, "target": b, "relationship_basis": "publication-topic-cooccurrence", "evidence_count": n}
+            for (a, b), n in sorted(c.items())]
+
+
+def _community_checks(net, kind):
+    network_checks(net)
+    run = net["community_detection_run"]
+    check("network", "CommunityDetectionRun", nsc.CommunityDetectionRun, run, broken=with_(run, algorithm_kind="consensus-leiden"))
+    assert run["algorithm_kind"] == kind and run["parameters"]["input_fingerprint_sha256"]
+    for a in net["community_assignments"]:
+        # a score without semantics is rejected by Core
+        check("network", "CommunityAssignment", nsc.CommunityAssignment, a,
+              broken=with_(a, membership_score=0.5, membership_score_semantics=None))
+    assert net["topics_outside_snapshot"] == 1  # t:solo has no edge: counted, not silently dropped
+    assert net["guardrails"]["promoted_to_knowledge_graph"] is False
+
+
+def test_topic_community_network_leiden():
+    pytest.importorskip("networkx")
+    result = tcm.detect_topic_communities(COMMUNITY_PUBS, _community_edges(), resolution=1.0, stability_runs=4, seed=11)
+    net = cc.topic_community_network(result, _community_edges(), input_ref="sc-library:corpus-graph:test", run_at=RUN_AT)
+    _community_checks(net, "leiden")
+    run = net["community_detection_run"]
+    assert run["random_seed"] == 11 and run["metadata"]["stability_seeds"] == [11, 12, 13, 14]
+    assert run["algorithm_version"].startswith("networkx ") and run["parameters"]["resolution"] == 1.0
+    assert all(a["membership_score"] is not None and a["membership_score_semantics"] for a in net["community_assignments"])
+
+
+def test_topic_community_network_components_baseline():
+    result = tcm.detect_topic_communities(COMMUNITY_PUBS, _community_edges(), method="connected-components", min_cooccurrence=2)
+    net = cc.topic_community_network(result, _community_edges(), input_ref="sc-library:corpus-graph:test", run_at=RUN_AT)
+    _community_checks(net, "connected-components")
+    assert net["community_detection_run"]["random_seed"] is None
+    assert all(a["membership_score"] is None for a in net["community_assignments"])  # no stability measured, none claimed
