@@ -56,6 +56,16 @@ jobs:
           python -m pytest -q tests/test_library_fix09_equation_detection.py tests/test_library_fix09_reindex_tool.py
       - name: SC-SEO-STAB-01 regression tests (spotlight warnings, bulk link resolver)
         run: php -d display_errors=stderr tests/fixture_stab01_field_spotlights.php
+      - name: SC-019 shared graph renderer (opt-in; loader, lock, adapter)
+        run: |
+          php -d display_errors=stderr tests/fixture_sc019_shared_graph.php
+          tampered="$(mktemp -d)"
+          mkdir -p "$tampered/includes" "$tampered/assets/vendor"
+          cp sustainable-catalyst-library/includes/class-sc-library-knowledge-graph.php "$tampered/includes/"
+          cp -R sustainable-catalyst-library/assets/vendor/sc-shared-research-graph-3.84.0 "$tampered/assets/vendor/"
+          echo "/* modified */" >> "$tampered/assets/vendor/sc-shared-research-graph-3.84.0/sc-shared-research-graph-runtime.js"
+          php -d display_errors=stderr tests/fixture_sc019_shared_graph.php "$tampered" --expect-tampered
+          node --test tests/test_sc019_library_shared_graph.cjs
       - name: Production parity (plugin tree == release/production-baseline.sha256) and drift gate
         run: python -m pytest -q tests/test_production_parity.py
       - name: Library 7.0 release validation
