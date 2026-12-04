@@ -74,8 +74,9 @@ method. It shows:
   or spurious; reviewer; date).
 
 Tests cover both methods, determinism and the safeguards. On the full corpus, the Leiden page samples 9 communities.
-The baseline page can sample only 2, because only two of its communities reach 10 publications. Corpus-derived pages
-are kept privately in the Documentation repository.
+The baseline page can sample only 2, because only two of its communities reach 10 publications. Corpus-derived review
+pages are kept **local only** (owner instruction, 2026-12-03); they are not stored in any repository and
+regenerate deterministically with this script.
 
 ## Read-only evaluation plan: production topics and reviewed concepts (before any default change)
 
@@ -124,7 +125,8 @@ are kept privately in the Documentation repository.
 
    Any change is then a separate, authorized release that keeps the baseline as a fallback.
 7. **Outputs.**
-   - Private artifacts in the Documentation repository (`validation/`), with SHA256SUMS.
+   - Review pages stay local only. Run records and aggregates go to the private Documentation repository
+     (`validation/`), with SHA256SUMS.
    - A registry update (R5.3c).
    - No production change.
 
