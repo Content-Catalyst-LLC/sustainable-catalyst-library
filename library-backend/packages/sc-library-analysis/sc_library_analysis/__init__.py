@@ -13,8 +13,8 @@ contracts (SC-014, SC-015).
 Standard library only. Deterministic for a given input. Version follows semantic versioning: a change to any
 module's output contract, method or safeguard is a minor (additive) or major (breaking) release.
 """
-__version__ = "2.2.0"
-PACKAGE_CONTRACT = "sc-library-analysis/2.2"
+__version__ = "2.3.0"
+PACKAGE_CONTRACT = "sc-library-analysis/2.3"
 
 MODULES = (
     "evidence_matrix_claim_support_workspace",  # Library 6.22 evidence matrix and claim support
@@ -24,5 +24,6 @@ MODULES = (
     "shared_references",                        # B3 bibliographic coupling and co-citation
     "topic_map_evaluation",                     # B7 NMI, ARI, purity, imbalance, pair analysis
     "topic_communities",                        # D-J Leiden (optional networkx) + connected-components baseline
+    "community_graph",                          # topic communities -> sc-shared-research-graph/1.0 (rev 1.1 fields)
     "core_conformance",                         # Platform Core contract adapters (M1)
 )

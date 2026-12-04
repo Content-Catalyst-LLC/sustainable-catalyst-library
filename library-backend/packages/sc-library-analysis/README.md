@@ -37,6 +37,7 @@ Python 3.10 to 3.13.
 | `shared_references` | SC-DISCOVERY-01 B3 | `shared_reference_measures`, `reference_identity` |
 | `topic_map_evaluation` | SC-DISCOVERY-01 B7 | `nmi`, `ari`, `purity`, `imbalance`, `pair_analysis`, `evaluate_partition`, `compare_partitions`, `publication_partition` |
 | `topic_communities` | SC-DISCOVERY-01 D-J | `detect_topic_communities` (Leiden with stability and secondary memberships; connected-components baseline), `pair_evidence` |
+| `community_graph` | SC-DISCOVERY-01 D-J, SC-CONSOLIDATE-01 X1 | `community_graph`, `community_overview_graph`: bounded `sc-shared-research-graph/1.0` graphs (revision 1.1 community, weight, stability and inferred-edge fields) for the shared runtime used by Research Library, Research Hub and Workspace. Data only, no styling |
 | `core_conformance` | SC-DISCOVERY-01 M1 | `provider_profile`, `provider_run`, `shared_reference_network`, `topic_region_network`, `map_relation`, `evidence_context_export`, `gap_promotion_payload` |
 
 Research synthesis (Library 6.20) is **not** in the package. It stays inside the Library for its existing routes;
@@ -76,7 +77,9 @@ The provider is **not** registered in any running Core.
 Semantic versioning in `pyproject.toml` and `sc_library_analysis.__version__`. 2.0.0 removed research synthesis
 (breaking) and added `core_conformance`. 2.1.0 added `topic_map_evaluation` and an optional topic-region threshold
 parameter (default unchanged). 2.2.0 added `topic_communities`, the `communities` extra and `topic_community_network`; the
-corpus maps' default method is unchanged. Workspace pins an exact Library commit:
+corpus maps' default method is unchanged. 2.3.0 added `community_graph`, which turns a community result into the shared research graph
+contract (`sc-shared-research-graph/1.0`, optional revision 1.1 community fields) for the shared runtime; it reads the
+result and never recomputes it. Workspace pins an exact Library commit:
 
 ```
 sc-library-analysis @ https://github.com/Content-Catalyst-LLC/sustainable-catalyst-library/archive/<commit>.tar.gz#subdirectory=library-backend/packages/sc-library-analysis

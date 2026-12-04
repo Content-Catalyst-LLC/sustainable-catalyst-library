@@ -147,7 +147,7 @@
    "provider_registry_ref": null,
    "reference_profile_only": true,
    "registry_binding_state": "proposed",
-   "runtime_or_service_version": "sc-library-analysis 2.2.0"
+   "runtime_or_service_version": "sc-library-analysis 2.3.0"
   },
   {
    "capabilities": [
@@ -294,7 +294,7 @@
    "provider_registry_ref": null,
    "reference_profile_only": true,
    "registry_binding_state": "proposed",
-   "runtime_or_service_version": "sc-library-analysis 2.2.0"
+   "runtime_or_service_version": "sc-library-analysis 2.3.0"
   }
  ]
 }

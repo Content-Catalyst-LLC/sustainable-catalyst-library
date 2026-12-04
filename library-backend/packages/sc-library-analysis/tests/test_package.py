@@ -329,3 +329,87 @@ def test_leiden_reproducible_across_processes_and_hash_seeds():
     outs = {subprocess.run([sys.executable, "-c", script], env={**os.environ, "PYTHONHASHSEED": h},
                            capture_output=True, text=True, check=True).stdout for h in ("0", "1", "12345")}
     assert len(outs) == 1
+
+
+# ------------------------------------------------------------------ community_graph (shared graph adapter, D-J / X1)
+from sc_library_analysis import community_graph as cgraph  # noqa: E402
+
+
+def _graph_inputs(method="connected-components", **kw):
+    edges = _cooc_edges(TWO_GROUPS)
+    result = tc.detect_topic_communities(TWO_GROUPS, edges, method=method, min_cooccurrence=2, **kw)
+    return result, tc.pair_evidence(edges), {t: t.split(":")[1].upper() for ts in TWO_GROUPS.values() for t in ts}
+
+
+def _by_id(graph):
+    return {n["id"]: n for n in graph["nodes"]}
+
+
+def test_community_graph_reads_the_result_and_never_recomputes():
+    result, evidence, labels = _graph_inputs()
+    before = json.dumps(result, sort_keys=True)
+    cid = result["topic_memberships"]["t:a1"]["community"]
+    g = cgraph.community_graph(result, evidence, community=cid, publication_topics=TWO_GROUPS, topic_labels=labels)
+    assert json.dumps(result, sort_keys=True) == before  # input untouched
+    nodes = _by_id(g)
+    assert {n["community"] for n in g["nodes"] if n["kind"] == "topic"} == {cid}  # topics shown are the result's members
+    assert {n for n, x in nodes.items() if x["kind"] == "topic"} == {"t:a1", "t:a2", "t:a3"}
+    assert g == cgraph.community_graph(result, evidence, community=cid, publication_topics=TWO_GROUPS, topic_labels=labels)
+    with pytest.raises(ValueError):
+        cgraph.community_graph(result, evidence, community="community:999", publication_topics=TWO_GROUPS, topic_labels=labels)
+
+
+def test_community_graph_contract_fields_and_safeguards():
+    result, evidence, labels = _graph_inputs()
+    cid = result["topic_memberships"]["t:a1"]["community"]
+    g = cgraph.community_graph(result, evidence, community=cid, publication_topics=TWO_GROUPS, topic_labels=labels)
+    assert g["schema"] == "sc-shared-research-graph/1.0" and g["contractRevision"] == "1.1"
+    assert all(e["explicit"] is False for e in g["edges"])  # every relationship is inferred
+    co = [e for e in g["edges"] if e["relation"] == cgraph.REL_COOCCURS]
+    assert co and all(isinstance(e["weight"], int) and e["evidenceStrength"] in cgraph.STRENGTHS for e in co)
+    assert {(e["source"], e["target"]): e["weight"] for e in co}[("t:a1", "t:a2")] == evidence[("t:a1", "t:a2")]
+    assert g["guardrails"]["promoted_to_knowledge_graph"] is False and g["guardrails"]["promotedToKnowledgeGraph"] is False
+    assert g["limitations"] == result["limitations"]
+    assert g["analysis"]["inputFingerprintSha256"] == result["input_fingerprint_sha256"]
+    assert g["semantics"]["membershipStability"] == "not measured for this method"
+    # the baseline claims no stability, so nothing is marked uncertain and no stability is invented
+    assert all(n.get("membershipStability") is None and n.get("uncertain") is False for n in g["nodes"] if n["kind"] == "topic")
+    assert {c["id"] for c in g["communities"]} >= {cid}
+
+
+def test_community_graph_shows_primary_and_secondary_memberships():
+    result, evidence, labels = _graph_inputs()
+    a = result["topic_memberships"]["t:a1"]["community"]
+    b = result["topic_memberships"]["t:b1"]["community"]
+    g = cgraph.community_graph(result, evidence, community=b, publication_topics=TWO_GROUPS, topic_labels=labels)
+    nodes = _by_id(g)
+    bridge = nodes.get("publication:bridge") or nodes.get("publication:mostly-a")
+    assert bridge is not None and bridge["secondaryCommunities"]
+    rels = {(e["source"], e["target"], e["relation"]) for e in g["edges"]}
+    assert (bridge["id"], b, cgraph.REL_SECONDARY) in rels or (bridge["id"], b, cgraph.REL_PRIMARY) in rels
+    assert (b, a, cgraph.REL_ADJACENT) in rels or (a, b, cgraph.REL_ADJACENT) in rels or not any(
+        e["relation"] == cgraph.REL_ADJACENT for e in g["edges"])
+
+
+def test_community_overview_selects_by_project_publications():
+    result, evidence, labels = _graph_inputs()
+    g = cgraph.community_overview_graph(result, evidence, publication_topics=TWO_GROUPS, topic_labels=labels,
+                                        publications=["bridge", "not-in-corpus"], product="workspace")
+    nodes = _by_id(g)
+    m = result["publication_memberships"]["bridge"]
+    assert set(n for n, x in nodes.items() if x["kind"] == "community") == {m["primary"], *[x["community"] for x in m["secondary"]]}
+    assert "publication:bridge" in nodes and "publication:not-in-corpus" not in nodes
+    assert g["sourceProduct"] == "workspace" and all(e["explicit"] is False for e in g["edges"])
+
+
+def test_community_graph_marks_unstable_members_uncertain():
+    pytest.importorskip("networkx")
+    result, evidence, labels = _graph_inputs(method="leiden", resolution=1.0, stability_runs=3)
+    # make one topic's recorded stability low and check the adapter reflects it, without changing the partition
+    result["topic_memberships"]["t:a2"]["stability"] = 0.2
+    cid = result["topic_memberships"]["t:a2"]["community"]
+    g = cgraph.community_graph(result, evidence, community=cid, publication_topics=TWO_GROUPS, topic_labels=labels)
+    nodes = _by_id(g)
+    assert nodes["t:a2"]["uncertain"] is True and nodes["t:a2"]["membershipStability"] == 0.2
+    assert all(e["uncertain"] for e in g["edges"] if e["relation"] == cgraph.REL_COOCCURS and "t:a2" in (e["source"], e["target"]))
+    assert g["semantics"]["uncertainBelow"] == cgraph.UNCERTAIN_BELOW
