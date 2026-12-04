@@ -163,15 +163,52 @@ final class SC_Library_Knowledge_Graph {
         self::enqueue_assets();
     }
 
+    /** SC-019: vendored shared research graph runtime (copied from Workspace packages/sc-shared-research-graph). */
+    public const SHARED_RENDERER_DIR = 'assets/vendor/sc-shared-research-graph-3.84.0/';
+
+    /** SC-019: draw with the shared runtime instead of the legacy SVG. Default off; option '1' and the filter left true. */
+    public static function shared_renderer_enabled(): bool {
+        $enabled = get_option('sc_library_shared_graph_renderer', '0') === '1';
+        return apply_filters('sc_library_shared_graph_renderer_enabled', $enabled) === true && self::shared_renderer_verified();
+    }
+
+    /** Fail closed: the runtime is served only when the script and stylesheet match SHARED_GRAPH_RUNTIME_LOCK.json. */
+    public static function shared_renderer_verified(): bool {
+        static $verified = null;
+        if ($verified !== null) {
+            return $verified;
+        }
+        $dir = SC_LIBRARY_DIR . self::SHARED_RENDERER_DIR;
+        $lock = is_file($dir . 'SHARED_GRAPH_RUNTIME_LOCK.json') ? json_decode((string) file_get_contents($dir . 'SHARED_GRAPH_RUNTIME_LOCK.json'), true) : null;
+        $roles = [];
+        foreach ((is_array($lock) && is_array($lock['files'] ?? null)) ? $lock['files'] : [] as $file) {
+            $path = $dir . basename((string) ($file['path'] ?? ''));
+            if (in_array($file['role'] ?? '', ['runtime', 'styles'], true) && is_file($path) && hash_equals((string) ($file['sha256'] ?? ''), (string) hash_file('sha256', $path))) {
+                $roles[$file['role']] = true;
+            }
+        }
+        $verified = is_array($lock) && ($lock['schema'] ?? '') === 'sc-shared-research-graph-runtime-lock/1.0' && count($roles) === 2;
+        return $verified;
+    }
+
     public static function enqueue_assets(): void {
         wp_enqueue_style('sc-library-knowledge-graph', SC_LIBRARY_URL . 'assets/css/sc-library-knowledge-graph.css', [], SC_LIBRARY_VERSION);
-        wp_enqueue_script('sc-library-knowledge-graph', SC_LIBRARY_URL . 'assets/js/sc-library-knowledge-graph.js', [], SC_LIBRARY_VERSION, true);
+        $graph_deps = [];
+        $shared_renderer = self::shared_renderer_enabled();
+        if ($shared_renderer) {
+            wp_enqueue_style('sc-shared-research-graph-runtime', SC_LIBRARY_URL . self::SHARED_RENDERER_DIR . 'sc-shared-research-graph-runtime.css', ['sc-library-knowledge-graph'], '3.84.0');
+            wp_enqueue_script('sc-shared-research-graph-runtime', SC_LIBRARY_URL . self::SHARED_RENDERER_DIR . 'sc-shared-research-graph-runtime.js', [], '3.84.0', true);
+            wp_enqueue_script('sc-library-knowledge-graph-shared-sc019', SC_LIBRARY_URL . 'assets/js/sc-library-knowledge-graph-shared-sc019.js', ['sc-shared-research-graph-runtime'], SC_LIBRARY_VERSION, true);
+            $graph_deps[] = 'sc-library-knowledge-graph-shared-sc019';
+        }
+        wp_enqueue_script('sc-library-knowledge-graph', SC_LIBRARY_URL . 'assets/js/sc-library-knowledge-graph.js', $graph_deps, SC_LIBRARY_VERSION, true);
         wp_localize_script('sc-library-knowledge-graph', 'SCLibraryGraph', [
             'restBase' => esc_url_raw(rest_url(self::REST_NAMESPACE . '/library/graph')),
             'nonce' => wp_create_nonce('wp_rest'),
             'canEdit' => current_user_can('edit_posts'),
             'canManage' => current_user_can('manage_options'),
             'schema' => self::SCHEMA,
+            'sharedRenderer' => $shared_renderer,
             'rebuildStart' => esc_url_raw(rest_url(self::REST_NAMESPACE . '/library/graph/rebuild/start')),
             'rebuildContinue' => esc_url_raw(rest_url(self::REST_NAMESPACE . '/library/graph/rebuild/continue')),
             'rebuildStatus' => esc_url_raw(rest_url(self::REST_NAMESPACE . '/library/graph/rebuild/status')),

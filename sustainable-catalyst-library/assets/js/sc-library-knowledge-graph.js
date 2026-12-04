@@ -93,10 +93,18 @@
       return;
     }
 
+    const nodeById = new Map(nodes.map((node) => [node.id, node]));
+    const edgeById = new Map(edges.map((edge) => [edge.id, edge]));
+    // SC-019 (opt-in, default off): draw with the shared research graph runtime; filters, list and inspector unchanged.
+    const sharedView = window.SCLibraryGraphSharedSC019;
+    const drawnByShared = !!(shared.sharedRenderer && sharedView && sharedView.render(canvas, data, {
+      onNode: (item) => renderInspector(root, item, 'node'),
+      onEdge: (item) => renderInspector(root, item, 'edge'),
+    }));
+    if (!drawnByShared) {
     const width = Math.max(760, canvas.clientWidth || 980);
     const height = Math.max(540, Math.min(900, 420 + nodes.length * 2.5));
     const positions = positionNodes(nodes, width, height);
-    const nodeById = new Map(nodes.map((node) => [node.id, node]));
     const svgParts = [`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Knowledge graph with ${nodes.length} entities and ${edges.length} relationships">`];
     svgParts.push('<defs><marker id="sc-graph-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L0,6 L7,3 z"></path></marker></defs>');
 
@@ -117,15 +125,15 @@
     });
     svgParts.push('</svg>');
     canvas.innerHTML = svgParts.join('');
-    status.textContent = `${nodes.length} ${nodes.length === 1 ? (shared.strings?.node || 'entity') : 'entities'} · ${edges.length} ${edges.length === 1 ? (shared.strings?.edge || 'relationship') : 'relationships'}`;
-
     canvas.querySelectorAll('[data-node-id]').forEach((element) => {
       const activate = () => renderInspector(root, nodeById.get(Number(element.dataset.nodeId)), 'node');
       element.addEventListener('click', activate);
       element.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } });
     });
-    const edgeById = new Map(edges.map((edge) => [edge.id, edge]));
     canvas.querySelectorAll('[data-edge-id]').forEach((element) => element.addEventListener('click', () => renderInspector(root, edgeById.get(Number(element.dataset.edgeId)), 'edge')));
+    }
+    status.textContent = `${nodes.length} ${nodes.length === 1 ? (shared.strings?.node || 'entity') : 'entities'} · ${edges.length} ${edges.length === 1 ? (shared.strings?.edge || 'relationship') : 'relationships'}`;
+
 
     const relationshipRows = edges.map((edge) => {
       const source = nodeById.get(edge.source);

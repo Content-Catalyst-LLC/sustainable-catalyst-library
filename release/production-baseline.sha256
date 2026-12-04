@@ -228,7 +228,8 @@ f52b825e1bf4b45c848926904e83ccc2f6a989a1aacd43a2974e581b1d8a449b  ./assets/js/sc
 a5f7e0c64dd003c358f920c00a2f1f5cfdf96fc830f9c1a6479d7c5aced8f6b5  ./assets/js/sc-library-institutional-network-v5100.js
 c304abfea87c1252ac0c4fc29b058cad7c932c770bc51f0392b4d2b05c6be5a0  ./assets/js/sc-library-integrations.js
 178baaff52420c10c22d7355a2523cea92d5cb15730b2bbe1c3e691426f60b41  ./assets/js/sc-library-knowledge-graph-evidence-v450.js
-b049b47c163e8a14e90d924289dfc69cf510618893c7e6549bca96b83e946d48  ./assets/js/sc-library-knowledge-graph.js
+96b8a1693e59ab1f04ad5eb14d10f833c091d49dfdc4001ee6acdad72ea371ef  ./assets/js/sc-library-knowledge-graph-shared-sc019.js
+da0ce412b7eaeb6df1e7941dc8d22fab28cd5675a9a2e26352bb081891667017  ./assets/js/sc-library-knowledge-graph.js
 7ff8feb1bea4005862e8b63cc8b39f875e297d4fc971f87a50931b04ca45f9c3  ./assets/js/sc-library-knowledge-landscape-v5170.js
 2e30b207ff76676ef7fb62d6abdd57bf4ac76b5742949a10e01829f78de37146  ./assets/js/sc-library-knowledge-landscape-v5180.js
 b0c51d87a2b7a8ad6109bc637c41f45cbc67c8d12fb01679b36ad6db3ca9519c  ./assets/js/sc-library-knowledge-landscape-v5190.js
@@ -497,6 +498,10 @@ e6bee67724a7b5436fe8162638e3708cfc8d52b6342db69a49715e30ff27cfdc  ./assets/vendo
 bfdaeb649178748e54bcdaa819bcd5c5c5a4278c8eaaf5feb5a26071e1c25bfc  ./assets/vendor/pdfjs/wasm/qcms_bg.wasm
 fe7930418e869791ce892567dbd0bc4698152b7e550b5cefa553992c56ddc325  ./assets/vendor/pdfjs/wasm/quickjs-eval.js
 7bcacc9f22cacf7e9b23866d2a6d1639693d40c7f144e41b7c69ed37ba9cbe8f  ./assets/vendor/pdfjs/wasm/quickjs-eval.wasm
+45fc290e79c751082cc0305c1dece5549a959d6ba28f921b79c5706c501afadd  ./assets/vendor/sc-shared-research-graph-3.84.0/SHARED_GRAPH_RUNTIME_LOCK.json
+ad4bb7dfa506496120933fe7b3c2c32f6c41c216508909bdbcf9e73c2d952a39  ./assets/vendor/sc-shared-research-graph-3.84.0/sc-shared-research-graph-1.1.schema.json
+b8507da23c18c471e4720f61a43ac0e3a282c99ad146b8feed2f24af8dd485f3  ./assets/vendor/sc-shared-research-graph-3.84.0/sc-shared-research-graph-runtime.css
+0f99726eb052ddb453f0ee87a2d0546f4e0ea3504dba5fabe718110d64193746  ./assets/vendor/sc-shared-research-graph-3.84.0/sc-shared-research-graph-runtime.js
 1d2bde320e1a9f3ec5fdd47db8fea8a8300a7fc130571fcda6a8ed457b87be6f  ./includes/class-sc-library-access-intelligence-ii.php
 6df472aae00e85dd3f4b055c39a0da7ac707cdefef160677e0ed5820c79097ce  ./includes/class-sc-library-activator.php
 d002e17ef5b84379953c381818d04a2840cb01bc62a5ad80e0e412cea687da64  ./includes/class-sc-library-admin.php
@@ -569,7 +574,7 @@ d13680de74e4897cd9131f2c03b2b645b3000da313445005f0c5840ecde6de08  ./includes/cla
 35a974a840aa8c7217432d05567b23da5480c5a5a0b944e0c0896aa5c8ffd589  ./includes/class-sc-library-institutional-team-libraries.php
 f9689d76b22dddafb561cd389d430bc7dfd0bf96ad88f456e4efff9d51ccdd73  ./includes/class-sc-library-integrations.php
 d3f28fcda7e76cc2586853cf3be7a85c2fa856faf4f05b9f0f803245d3041a1d  ./includes/class-sc-library-knowledge-graph-evidence-intelligence.php
-2641c26f9917dc248c2bc928b327bcb50d6ff764154cbe64c220f8b26a38837b  ./includes/class-sc-library-knowledge-graph.php
+67be2b265447403d6bae218357ea2a6c8369ccb4270c287ec23d6186a41d40f0  ./includes/class-sc-library-knowledge-graph.php
 50faa8de3c9c3c5a20aa7a6310c31dffdbf858035f91c94b24644ecadeb6a45c  ./includes/class-sc-library-knowledge-landscape.php
 7582dbf5864406293bcca9ff41fc838991b826b51630544c4fb1c2b1e9760cf1  ./includes/class-sc-library-knowledge-pathways-article-maps.php
 f4c96f14f211c62c5483cd02c886fe5ec201baf801e8f0eb15afaa8086b63081  ./includes/class-sc-library-linguistic-corpus.php
