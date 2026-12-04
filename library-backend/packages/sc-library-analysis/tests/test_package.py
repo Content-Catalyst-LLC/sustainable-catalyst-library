@@ -367,6 +367,7 @@ def test_community_graph_contract_fields_and_safeguards():
     assert all(e["explicit"] is False for e in g["edges"])  # every relationship is inferred
     co = [e for e in g["edges"] if e["relation"] == cgraph.REL_COOCCURS]
     assert co and all(isinstance(e["weight"], int) and e["evidenceStrength"] in cgraph.STRENGTHS for e in co)
+    assert all(e["directed"] is False for e in co)  # co-occurrence is symmetric
     assert {(e["source"], e["target"]): e["weight"] for e in co}[("t:a1", "t:a2")] == evidence[("t:a1", "t:a2")]
     assert g["guardrails"]["promoted_to_knowledge_graph"] is False and g["guardrails"]["promotedToKnowledgeGraph"] is False
     assert g["limitations"] == result["limitations"]

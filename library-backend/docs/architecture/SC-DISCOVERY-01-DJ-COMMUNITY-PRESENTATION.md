@@ -1,8 +1,13 @@
 # SC-DISCOVERY-01 D-J: presenting topic communities in Research Library, Research Hub and Workspace
 
-Status: **evaluation only; nothing is deployed and the production topic-map method is unchanged.** It was prepared on
-2026-12-03 for owner review, together with a local comparison of connected components and Leiden
-(`evaluation/community_method_comparison.py`; the corpus-derived output is private).
+Status: **draft development; nothing is deployed and the production topic-map method is unchanged.** The evaluation was
+prepared on 2026-12-03 together with a local comparison of connected components and Leiden
+(`evaluation/community_method_comparison.py`). On 2026-12-04 the owner approved all three follow-up steps:
+- the shared community data adapter (`sc_library_analysis.community_graph`, package 2.3.0);
+- decision **SC-019**: the Workspace shared research graph runtime is the authoritative network renderer (gap G7);
+- closing gaps G1–G6 in that runtime and its contract on an isolated Workspace draft branch.
+
+Corpus-derived review material is kept **local only**. Expert review of the nine sampled communities is **pending**.
 
 **Goal (owner):** "a coherent, interactive research discovery experience, not another independent graph visualization
 application". Before any visualization code was written, the SC-CONSOLIDATE-01 registry (X1 graph and map
@@ -70,10 +75,17 @@ Charts (stability distribution, field mix): Graph Studio figure renderer (Vega-L
 Review workflow (expert judgements, sign-off): Lab Graph Studio review / Lab network-science workspace, via Core records.
 ```
 
-**The adapter.** The comparison's `shared_graph()` is the prototype for it.
-- It belongs in `sc-library-analysis`, next to `core_conformance`: standard library only, one function, no rendering.
-- It is not added to the package yet. That needs owner approval, as part of the presentation work after the
-  production-input evaluation.
+**The adapter (implemented, package 2.3.0).** `sc_library_analysis.community_graph` provides `community_graph` (one
+community: topics, strongest co-occurrence, neighbouring communities, primary and incoming secondary publications) and
+`community_overview_graph` (communities linked by shared evidence, optionally selected by a project's publications).
+- It reads the `topic_communities` result and its pair evidence and never recomputes communities, so every product
+  shows the same scientific result.
+- It emits data only. Colours, themes, entry points and project context belong to the product lens.
+- Every relationship is `explicit: false`, carries `weight` and `evidenceStrength`, and symmetric relationships are
+  `directed: false`. Members below the stability threshold are `uncertain`. The result's limitations, guardrails and
+  input fingerprint travel with every graph.
+- The comparison's `shared_graph()` was the prototype. It stays as it is only to reproduce the 2026-12-03 comparison
+  page; new work uses the package adapter.
 
 **Research Library.**
 - Knowledge Landscape stays the public entry point. Its regions would be SC-COMM-01 communities once a default change
@@ -90,6 +102,10 @@ Review workflow (expert judgements, sign-off): Lab Graph Studio review / Lab net
 
 ## 4. Gaps to close once, in the shared runtime and contract (not per product)
 
+Status 2026-12-04: G7 resolved by SC-019. G1–G6 are implemented on the Workspace draft branch
+`feature/sc-discovery-01-dj-graph-runtime-communities`: contract revision 1.1 (optional fields) and runtime v3.84.0
+with a standalone stylesheet. They are not activated in any asset manifest, and v3.82.1 remains the loaded runtime.
+
 | # | Gap | Why it matters | Where to fix |
 |---|---|---|---|
 | G1 | `normalize_graph` derives a node's `group` from its `kind`, so a community cannot be the cluster or colour key | Cluster layout, filter chips and colours cannot show communities | Contract minor version: optional `community` (or passthrough `group`), plus runtime colouring by it |
@@ -101,13 +117,25 @@ Review workflow (expert judgements, sign-off): Lab Graph Studio review / Lab net
 | G7 | Registry X1 names Lab Graph Studio as authoritative, but the cross-product network runtime ships from Workspace, and Lab does not ship it | Authority is ambiguous; this is the precondition for "no second renderer" | **Owner decision:** record the shared runtime as X1's network renderer, or move it under Graph Studio |
 | G8 | Other renderers overlap with the shared runtime: Library knowledge-graph, Research Hub console | Duplicated network drawing | Registry: mark them overlapping; converge when touched |
 
-## 5. Not done (needs authorization)
+## 5. Local demonstrations (2026-12-04)
+
+`evaluation/community_lens_demos.py` renders one result in three lenses from one data file with the one runtime:
+- Research Library: community cards hand off to the network (light theme);
+- Research Hub: a communities lens, overview first (dark theme);
+- Workspace: a demonstration project's public sources with their primary and secondary communities (system theme);
+- plus a regression page with Workspace's demo graph in v3.82.1 and v3.84.0.
+
+In a browser check, the 1.0 demo graph renders identically in both versions (nodes, edges, arrows, filters, classes).
+The lenses showed no console errors and no horizontal scrolling at 390 px. The output is corpus-derived and local only.
+
+## 6. Not done (needs authorization)
 
 None of the following was done:
-- integrating anything into Research Library, Research Hub or Workspace;
-- changing a runtime or contract;
-- adding the adapter to the package;
-- deploying anything, or changing the production topic-map default.
+- activating runtime v3.84.0 in a Workspace asset manifest, or integrating it into Research Library or Research Hub
+  pages;
+- deploying anything, or changing the production topic-map default;
+- relocating the runtime, or registering its contract in Platform Core;
+- completing the expert review, which is pending.
 
 The comparison page loads the shared runtime script and its extracted styles from local copies, recorded by SHA-256.
 The script is unchanged; only the `.sgr-*` and `.shared-research-graph` rules were extracted from the Workspace shell

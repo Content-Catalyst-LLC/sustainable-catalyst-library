@@ -106,3 +106,31 @@ def test_method_comparison_profiles_graphs_and_runtime_styles(tmp_path):
     assert "Owner review, local only" in html_page and "SCSharedResearchGraphRuntime" in html_page and "</script><" not in html_page.split('id="graphs">')[1].split("</script>")[0]
     css = cmc.extract_runtime_css(".a{x:1}.sgr-head{y:2}@media(max-width:9px){.b{z:3}.sgr-x{w:4}}.shared-research-graph{v:5}")
     assert css == ".sgr-head{y:2}\n@media(max-width:9px){.sgr-x{w:4}}\n.shared-research-graph{v:5}"
+
+
+def test_lens_demos_share_one_result_and_keep_safeguards(tmp_path):
+    import json
+    import community_lens_demos as demos
+    import community_review_maps as crm
+    g = _review_graph()
+    r = _run(g, method="leiden", resolution=1.0)
+    old = crm.SAMPLE_MIN_PUBLICATIONS
+    crm.SAMPLE_MIN_PUBLICATIONS = 1
+    try:
+        demo = demos.build(g, r)
+    finally:
+        crm.SAMPLE_MIN_PUBLICATIONS = old
+    graphs = [demo["graphs"]["overview"], demo["graphs"]["workspaceProject"], *demo["graphs"]["communities"].values()]
+    assert demo["sample"] and set(demo["graphs"]["communities"]) == {s["community"] for s in demo["sample"]}
+    # one analytical result behind every lens
+    assert {x["graphFingerprint"] for x in graphs} == {r["input_fingerprint_sha256"]}
+    assert all(x["analysis"]["method"] == "leiden" and x["contractRevision"] == "1.1" for x in graphs)
+    assert all(e["explicit"] is False for x in graphs for e in x["edges"])
+    assert all(x["guardrails"]["promoted_to_knowledge_graph"] is False for x in graphs)
+    assert "pending" in demo["reviewStatus"] and "not been completed" in demo["reviewStatus"]
+    assert {s["recordId"] for s in demo["project"]["sources"]} <= set(r["publication_memberships"])
+    pages = demos.pages()
+    assert set(pages) == {"library.html", "research-hub.html", "workspace.html"}
+    for html in pages.values():  # every lens loads the one shared runtime and the one data file
+        assert "sc-shared-research-graph-runtime-v3840.js" in html and "data/community-graphs.json" in html
+        assert "innerHTML" not in html.split("<script>", 1)[1]  # corpus text is set with textContent only

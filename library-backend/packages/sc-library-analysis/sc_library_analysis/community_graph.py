@@ -18,7 +18,8 @@ Optional fields (contract revision 1.1; all optional, so every 1.0 consumer can 
   ``limitations``, ``guardrails``.
 - node: ``community``, ``secondaryCommunities`` ([{community, share}]), ``membershipStability`` (0..1 or null),
   ``uncertain``.
-- edge: ``weight`` (number), ``weightBasis``, ``evidenceStrength``, ``share``, ``uncertain``.
+- edge: ``weight`` (number), ``weightBasis``, ``evidenceStrength``, ``share``, ``uncertain``, ``directed`` (false for
+  symmetric co-occurrence and adjacency).
 
 Standard library only; deterministic; no I/O.
 """
@@ -198,7 +199,7 @@ def community_graph(result: dict[str, Any], evidence: dict[tuple[str, str], int]
     for t in keep[:max(0, int(representatives))]:
         edges.append({"source": t, "target": community, "relation": REL_REPRESENTATIVE, "explicit": False})
     for a, b, n in pairs:
-        edges.append({"source": a, "target": b, "relation": REL_COOCCURS, "explicit": False, "weight": n,
+        edges.append({"source": a, "target": b, "relation": REL_COOCCURS, "explicit": False, "directed": False, "weight": n,
                       "weightBasis": WEIGHT_BASIS, "evidenceStrength": _strength(n, cut),
                       "uncertain": _uncertain(ix.stability.get(a), uncertain_below) or _uncertain(ix.stability.get(b), uncertain_below)})
     neighbours = sorted(((n, o) for pair, n in ix.between.items() if community in pair
@@ -208,7 +209,7 @@ def community_graph(result: dict[str, Any], evidence: dict[tuple[str, str], int]
         nodes.append({"id": o, "kind": "community", "label": ix.community_label(o), "community": o,
                       "membershipStability": os_, "uncertain": _uncertain(os_, uncertain_below),
                       "summary": f"Neighbouring community; co-occurrence evidence with the focus community {n}."})
-        edges.append({"source": community, "target": o, "relation": REL_ADJACENT, "explicit": False, "weight": n,
+        edges.append({"source": community, "target": o, "relation": REL_ADJACENT, "explicit": False, "directed": False, "weight": n,
                       "weightBasis": WEIGHT_BASIS, "evidenceStrength": _strength(n, cut)})
     shown = {x["id"] for x in nodes}
     primary = sorted((p for p, m in ix.memberships.items() if m["primary"] == community),
@@ -272,7 +273,7 @@ def community_overview_graph(result: dict[str, Any], evidence: dict[tuple[str, s
                       "publications": row["publications_with_topics_here"],
                       "summary": (f"{row['topics']} topics, {row['publications_with_topics_here']} publications with topics here; "
                                   f"mean topic stability {'not measured' if s is None else round(s, 2)}.")})
-    edges = [{"source": a, "target": b, "relation": REL_ADJACENT, "explicit": False, "weight": n,
+    edges = [{"source": a, "target": b, "relation": REL_ADJACENT, "explicit": False, "directed": False, "weight": n,
               "weightBasis": WEIGHT_BASIS, "evidenceStrength": _strength(n, cut)} for n, a, b in kept]
     for p in pubs:
         node = _publication_node(ix, p, meta.get(p), uncertain_below)
