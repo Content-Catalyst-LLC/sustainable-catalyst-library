@@ -859,6 +859,11 @@ if settings.allowed_origins:
         max_age=600,
     )
 
+# SC-RESEARCH-SOURCES-01: Open Library executor + unified external discovery (every route 404s unless flagged on).
+from .external_research_sources import build_router as _build_external_sources_router  # noqa: E402
+
+app.include_router(_build_external_sources_router())
+
 
 @app.middleware("http")
 async def request_context(request: Request, call_next):
