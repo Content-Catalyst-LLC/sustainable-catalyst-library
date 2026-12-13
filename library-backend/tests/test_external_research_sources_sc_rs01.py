@@ -138,6 +138,7 @@ def test_edition_access_is_the_editions_own_not_the_works_best_edition():
     assert "fantastycznypanl" not in json.dumps(edition)
     q = [c for c in fake.calls if c.url.path == "/search.json"][0].url.params
     assert q["q"] == "edition_key:OL7353617M" and "editions.ebook_access" in q["fields"]
+    assert "ebook_access" not in q["fields"].replace("editions.ebook_access", "")  # see live quirk in _single_edition
 
 
 def test_redirect_off_host_is_refused():

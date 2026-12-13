@@ -481,9 +481,8 @@ class OpenLibraryProvider:
         return {"provider": self.provider_id, "work": work_olid, "total": int(data.get("size") or len(items)),
                 "items": items, "cache": meta["cache"]}
 
-    def _lookup(self, query: str, extra_fields: str = "") -> dict[str, Any] | None:
+    def _lookup(self, query: str, fields: str = "author_name,author_key,ebook_access,ia") -> dict[str, Any] | None:
         """One search.json call for author names and access (batch endpoint, as Open Library asks)."""
-        fields = "author_name,author_key,ebook_access,ia" + ("," + extra_fields if extra_fields else "")
         try:
             data, _ = self.client._get("/search.json", {"q": query, "fields": fields, "limit": 1}, ttl=86400)
         except (ProviderUnavailable, NotFound):
@@ -494,7 +493,9 @@ class OpenLibraryProvider:
     def _single_edition(self, data: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         retrieved = _now().isoformat()
         olid = _olid(data.get("key"))
-        doc = self._lookup(f"edition_key:{olid}", "editions,editions.key,editions.ebook_access,editions.ia") if olid else None
+        # Live 2026-12-13: asking for the work-level ebook_access/ia as well makes Open Library return an empty
+        # editions block, so the edition lookup asks only for author names and the edition sub-document.
+        doc = self._lookup(f"edition_key:{olid}", "key,author_name,author_key,editions,editions.key,editions.ebook_access,editions.ia") if olid else None
         access = None
         # Availability must be the edition's own: the work-level ebook_access/ia describe the best edition of the work,
         # which may be another language or printing (live test 2026-12-13: OL7353617M got a Polish translation's scan).
