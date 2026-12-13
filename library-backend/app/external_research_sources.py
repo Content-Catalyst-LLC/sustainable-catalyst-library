@@ -619,20 +619,53 @@ def settings_from_env() -> dict[str, Any]:
     return {"openlibrary": flag("SC_LIBRARY_OPENLIBRARY_API"), "covers": flag("SC_LIBRARY_OPENLIBRARY_COVERS"),
             "discovery": flag("SC_LIBRARY_EXTERNAL_DISCOVERY"),
             "contact": os.getenv("SC_LIBRARY_OPENLIBRARY_CONTACT", "").strip(),
-            "core_url": os.getenv("SC_LIBRARY_CORE_RESEARCH_SOURCES_URL", "").strip()}
+            "core_url": os.getenv("SC_LIBRARY_CORE_RESEARCH_SOURCES_URL", "").strip(),
+            "per_client_per_minute": int(os.getenv("SC_LIBRARY_EXTERNAL_PER_CLIENT_PER_MINUTE", "30") or 30)}
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # Routes (mounted under /api/library/v1/external; every route 404s unless its flag is on; never indexable)
 
+class ClientLimiter:
+    """Per-client sliding window (requests per minute); 0 disables. Process-local, bounded memory."""
+
+    def __init__(self, per_minute: int, clock=time.monotonic):
+        self.per_minute, self.clock, self.hits = max(0, per_minute), clock, {}
+        self.lock = threading.Lock()
+
+    def allow(self, client: str) -> bool:
+        if not self.per_minute:
+            return True
+        now = self.clock()
+        with self.lock:
+            if len(self.hits) > 10000:
+                self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < 60}
+            window = [t for t in self.hits.get(client, []) if now - t < 60]
+            if len(window) >= self.per_minute:
+                self.hits[client] = window
+                return False
+            window.append(now)
+            self.hits[client] = window
+            return True
+
+
 def build_router(config: dict[str, Any] | None = None, *, ol_transport: httpx.BaseTransport | None = None,
                  core_transport: httpx.BaseTransport | None = None, gate: ProviderGate | None = None):
-    from fastapi import APIRouter, HTTPException, Query
+    from fastapi import APIRouter, Depends, HTTPException, Query, Request
     from fastapi.responses import JSONResponse, Response
 
     cfg = settings_from_env() if config is None else config
     prefix = "/api/library/v1/external"
-    router = APIRouter(prefix=prefix, tags=["external-research-sources"])
+    per_client = ClientLimiter(int(cfg.get("per_client_per_minute", 30)))
+
+    def _client_budget(request) -> None:
+        """The Library origin is public: one client must not exhaust the shared 1 req/s Open Library allowance."""
+        if not per_client.allow(request.client.host if request.client else "unknown"):
+            raise HTTPException(status_code=429, detail="Too many requests; try again in a minute",
+                                headers={"Retry-After": "60", **headers})
+
+    _client_budget.__annotations__ = {"request": Request, "return": None}  # module uses postponed annotations
+    router = APIRouter(prefix=prefix, tags=["external-research-sources"], dependencies=[Depends(_client_budget)])
     headers = {"X-Robots-Tag": "noindex, nofollow", "Cache-Control": "private, max-age=300"}
     client = OpenLibraryClient(contact=cfg.get("contact", ""), transport=ol_transport, gate=gate) if cfg.get("openlibrary") else None
     books = OpenLibraryProvider(client, covers_enabled=bool(cfg.get("covers")), cover_route=prefix + "/books/covers") if client else None
