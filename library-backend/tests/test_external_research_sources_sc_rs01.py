@@ -257,3 +257,25 @@ def test_no_pacer_url_can_pass_the_executor_check():
     record["record_id"] = ers.make_record_id(record["provider_id"], record["record_class"], record["identifiers"])
     with pytest.raises(ValueError, match="PACER"):
         ers.check_record(record)
+
+
+def test_public_routes_are_limited_per_client():
+    """library.* is public: one client cannot use up the shared Open Library allowance."""
+    t = [0.0]
+    lim = ers.ClientLimiter(3, clock=lambda: t[0])
+    assert [lim.allow("a") for _ in range(4)] == [True, True, True, False]
+    assert lim.allow("b")
+    t[0] = 61.0
+    assert lim.allow("a")
+    assert ers.ClientLimiter(0).allow("a")
+
+
+def test_router_returns_429_after_the_per_client_budget():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    app = FastAPI()
+    app.include_router(ers.build_router({"openlibrary": True, "per_client_per_minute": 2}, ol_transport=httpx.MockTransport(Fake(ROUTES)),
+                                        gate=ers.ProviderGate(rate=1000.0)))
+    c = TestClient(app)
+    codes = [c.get("/api/library/v1/external/books/search", params={"q": "fox"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
