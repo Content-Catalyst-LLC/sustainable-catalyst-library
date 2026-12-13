@@ -117,11 +117,27 @@ def test_isbn_lookup_follows_same_host_redirect_and_resolves_access():
     books, _ = provider(fake)
     edition = books.by_isbn("0140328726")
     assert edition["identifiers"]["openlibrary_edition"] == "OL7353617M"
-    assert edition["access"]["state"] == "full-text-borrowable"
+    # The work-level doc says "borrowable" but carries no per-edition availability: never inherit it.
+    assert edition["access"]["state"] == "unknown"
     paths = [c.url.path for c in fake.calls]
     assert paths[:2] == ["/isbn/9780140328721.json", "/books/OL7353617M.json"]
     with pytest.raises(ValueError):
         books.by_isbn("123")
+
+
+def test_edition_access_is_the_editions_own_not_the_works_best_edition():
+    """Live finding 2026-12-13: OL7353617M (Puffin, English) inherited a Polish translation's scan from the work doc."""
+    per_edition = {"numFound": 1, "docs": [{**SEARCH["docs"][0], "ebook_access": "borrowable", "ia": ["fantastycznypanl0000dahl"],
+                   "editions": {"numFound": 1, "docs": [{"key": "/books/OL7353617M", "ebook_access": "printdisabled",
+                                                         "ia": ["fantasticmrfoxpu00roal"]}]}}]}
+    fake = Fake({**ROUTES, "/search.json": per_edition})
+    books, _ = provider(fake)
+    edition = books.edition("OL7353617M")
+    assert edition["access"]["state"] == "full-text-restricted"
+    assert edition["access"]["url"] == "https://archive.org/details/fantasticmrfox00dahl"  # the edition's own ocaid
+    assert "fantastycznypanl" not in json.dumps(edition)
+    q = [c for c in fake.calls if c.url.path == "/search.json"][0].url.params
+    assert q["q"] == "edition_key:OL7353617M" and "editions.ebook_access" in q["fields"]
 
 
 def test_redirect_off_host_is_refused():
