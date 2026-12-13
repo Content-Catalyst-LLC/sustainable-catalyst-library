@@ -106,7 +106,7 @@ def test_editions_are_edition_level_records_citable_with_place_publisher_edition
     assert first["identifiers"]["isbn13"] == "9780140328721"
     assert first["metadata"]["publisher"] == "Puffin" and first["metadata"]["place"] == "London"
     assert first["metadata"]["edition"] == "2nd" and first["metadata"]["edition_status"] == "verified"
-    assert first["contributors"] == [{"role": "author", "literal": "Roald Dahl"}]
+    assert first["contributors"] == [{"role": "author", "family": None, "given": None, "literal": "Roald Dahl", "identifiers": {}}]
     assert first["access"]["state"] == "unknown"  # scan exists; lending status not checked in list view
     assert result["items"][1]["access"]["state"] == "metadata-only"  # no scan at all
     assert first["relationships"][0] == {"relation": "edition-of", "target_class": "bibliographic-work", "target_identifier": "OL45804W"}
@@ -193,6 +193,22 @@ def test_covers_are_proxied_by_cover_id_only_when_enabled():
 
 # --- routes and unified discovery ----------------------------------------------------------------------------
 
+def core_record(provider_id="provider:govinfo", record_class="legislation", identifiers=None, title="Inflation Reduction Act of 2022",
+                redistribution="metadata-only", **over):
+    """A complete Core-produced record (A04: partial records are no longer accepted anywhere)."""
+    ids = identifiers or {"govinfo_package": "PLAW-117publ169", "public_law": "117-169"}
+    endpoint = "https://api.govinfo.gov/search" if provider_id == "provider:govinfo" else "https://www.courtlistener.com/api/rest/v4/search/"
+    record = {"schema": ers.RECORD_CONTRACT, "record_class": record_class, "provider_id": provider_id, "identifiers": ids,
+              "title": title, "issued": "2022-08-16", "metadata": {"issuing_body": "Congress", "court": "scotus"},
+              "access": {"state": "metadata-only", "url": None, "checked_at": "2026-12-13T00:00:00Z", "basis": "fixture"},
+              "rights": {"license_label": "x", "attribution": "y", "redistribution": redistribution, "terms_reference": "ref"},
+              "provenance": {"provider_id": provider_id, "executor": "core-live-data", "executor_version": "t", "endpoint": endpoint,
+                             "retrieved_at": "2026-12-13T00:00:00Z", "response_sha256": "0" * 64}}
+    record.update(over)
+    record["record_id"] = ers.make_record_id(record["provider_id"], record["record_class"], record["identifiers"])
+    return record
+
+
 def app_with(config, ol=None, core=None):
     app = FastAPI()
     gate = ers.ProviderGate(sleep=lambda s: None)
@@ -214,21 +230,20 @@ def test_routes_404_when_flags_off_and_never_indexable_when_on():
 
 
 def test_unified_discovery_merges_books_and_persisted_legal_records_and_survives_a_down_source():
-    legal = {"schema": "sc.core.research-source-record.v1", "record_class": "judicial-opinion", "provider_id": "provider:courtlistener",
-             "identifiers": {"courtlistener_cluster": "2812209"}, "title": "Obergefell v. Hodges", "metadata": {"court": "scotus"},
-             "access": {"state": "full-text-public", "url": "https://www.courtlistener.com/opinion/2812209/x/", "checked_at": "2026-12-13T00:00:00Z", "basis": "fixture"}}
-    legal["record_id"] = ers.make_record_id(legal["provider_id"], legal["record_class"], legal["identifiers"])
+    legal = core_record()
     bogus = dict(legal, record_id="rsr:" + "0" * 40)
 
     def core(request):
         assert request.url.path == "/v1/research-sources/records"
+        assert request.headers["x-sc-service-key"] == "svc"  # A02: service credential, not public reads
         return httpx.Response(200, json={"items": [legal, bogus]})
 
-    client = app_with({"openlibrary": True, "discovery": True, "core_url": "https://core.internal"}, core=core)
-    body = client.get("/api/library/v1/external/discover?q=marriage").json()
+    cfg = {"openlibrary": True, "discovery": True, "core_url": "https://core.internal", "core_service_key": "svc"}
+    client = app_with(cfg, core=core)
+    body = client.get("/api/library/v1/external/discover?q=inflation").json()
     sections = {s["source"]: s for s in body["sections"]}
     assert sections["provider:openlibrary"]["status"] == "ok"
-    assert [r["title"] for r in sections["core:research-sources"]["items"]] == ["Obergefell v. Hodges"]  # bogus dropped
+    assert [r["title"] for r in sections["core:research-sources"]["items"]] == ["Inflation Reduction Act of 2022"]  # bogus dropped
     assert "no live court or GovInfo request" in sections["core:research-sources"]["note"]
 
     def core_one(request):
@@ -237,25 +252,22 @@ def test_unified_discovery_merges_books_and_persisted_legal_records_and_survives
         if request.url.path.startswith("/v1/research-sources/records/"):
             return httpx.Response(404)
         return core(request)
-    single = app_with({"openlibrary": True, "discovery": True, "core_url": "https://core.internal"}, core=core_one)
-    assert single.get(f"/api/library/v1/external/records/{legal['record_id']}").json()["item"]["title"] == "Obergefell v. Hodges"
+    single = app_with(cfg, core=core_one)
+    assert single.get(f"/api/library/v1/external/records/{legal['record_id']}").json()["item"]["title"] == "Inflation Reduction Act of 2022"
     assert single.get("/api/library/v1/external/records/rsr:" + "1" * 40).status_code == 404
     assert single.get("/api/library/v1/external/records/not-an-id").status_code == 404
 
-    down = app_with({"openlibrary": True, "discovery": True, "core_url": "https://core.internal"},
-                    ol=Fake(ROUTES, status={"/search.json": 503}), core=core)
-    body = down.get("/api/library/v1/external/discover?q=marriage&classes=bibliographic-work,judicial-opinion").json()
+    down = app_with(cfg, ol=Fake(ROUTES, status={"/search.json": 503}), core=core)
+    body = down.get("/api/library/v1/external/discover?q=inflation&classes=bibliographic-work,legislation").json()
     sections = {s["source"]: s for s in body["sections"]}
     assert sections["provider:openlibrary"]["status"] == "unavailable"
     assert len(sections["core:research-sources"]["items"]) == 1
 
 
 def test_no_pacer_url_can_pass_the_executor_check():
-    record = {"schema": ers.RECORD_CONTRACT, "record_class": "court-filing", "provider_id": "provider:courtlistener-recap",
-              "identifiers": {"courtlistener_recap_document": "1"}, "title": "Complaint",
-              "metadata": {"court": "dcd", "docket_number": "1:23-cv-1", "link": "https://ecf.dcd.uscourts.gov/doc1/1"},
-              "access": {"state": "filing-not-in-archive", "url": None}}
-    record["record_id"] = ers.make_record_id(record["provider_id"], record["record_class"], record["identifiers"])
+    record = core_record("provider:courtlistener-recap", "court-filing", {"courtlistener_recap_document": "1"}, "Complaint",
+                         metadata={"court": "dcd", "docket_number": "1:23-cv-1", "link": "https://ecf.dcd.uscourts.gov/doc1/1"},
+                         access={"state": "filing-not-in-archive", "url": None, "checked_at": "2026-12-13T00:00:00Z", "basis": "fixture"})
     with pytest.raises(ValueError, match="PACER"):
         ers.check_record(record)
 

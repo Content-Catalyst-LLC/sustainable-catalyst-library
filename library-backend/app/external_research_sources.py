@@ -26,7 +26,15 @@ from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 
-RECORD_CONTRACT = "sc.core.research-source-record.v1"
+from .research_source_contract import (  # A04: Core's contract, vendored verbatim (see that module)
+    RECORD_CONTRACT,
+    RECORD_CONTRACT_REVISION,
+    RecordClass,
+    dedup_key as _core_dedup_key,
+    make_record_id as _core_make_record_id,
+    validate_record as _core_validate_record,
+)
+
 EXECUTOR_VERSION = "library-backend+sc-research-sources-01"
 OL_HOST = "openlibrary.org"
 COVERS_HOST = "covers.openlibrary.org"
@@ -38,20 +46,11 @@ SEARCH_FIELDS = ("key,title,subtitle,author_name,author_key,first_publish_year,e
 RIGHTS = {"license_label": "Internet Archive asserts no new copyright; existing rights may apply",
           "attribution": "Open Library (Internet Archive)", "redistribution": "metadata-only",
           "terms_reference": "https://openlibrary.org/developers/licensing"}
-FEE_HOSTS = re.compile(r"(^|\.)(pacer\.uscourts\.gov|pacer\.gov|ecf\.[a-z0-9-]+\.uscourts\.gov|pcl\.uscourts\.gov)$", re.I)
-OPENABLE = {"full-text-public", "full-text-borrowable", "full-text-restricted", "filing-available-free"}
-REQUIRED_METADATA = {"judicial-opinion": ("court",), "court-docket": ("court", "docket_number"),
-                     "court-filing": ("court", "docket_number"), "official-document": ("issuing_body",)}
-DEDUP_PRECEDENCE = {  # mirrors Core; parity is tested against Core's exported vectors
-    "bibliographic-edition": ("isbn13", "oclc", "lccn", "openlibrary_edition"),
-    "bibliographic-work": ("openlibrary_work",),
-    "judicial-opinion": ("courtlistener_cluster", "reporter_citation", "govinfo_granule", "govinfo_package"),
-    "court-docket": ("courtlistener_docket",),
-    "court-filing": ("courtlistener_recap_document", "pacer_doc_id"),
-    "legislation": ("public_law", "statutes_at_large", "usc_section", "bill", "govinfo_granule", "govinfo_package"),
-    "regulation": ("cfr_section", "fr_citation", "govinfo_granule", "govinfo_package"),
-    "official-document": ("govinfo_granule", "govinfo_package", "doi"),
-}
+RECORD_CLASSES = tuple(c.value for c in RecordClass)
+LEGAL_CLASSES = ("judicial-opinion", "court-docket", "court-filing", "legislation", "regulation", "official-document")
+# A02/A05: what the Library will pass on from Core (defence in depth; Core applies the same decision first).
+CORE_PROVIDERS = frozenset({"provider:courtlistener", "provider:courtlistener-recap", "provider:govinfo"})
+SERVABLE_REDISTRIBUTION = frozenset({"allowed", "metadata-only", "link-only"})
 
 
 class ProviderUnavailable(RuntimeError):
@@ -66,56 +65,29 @@ class NotFound(LookupError):
 # Contract helpers (Core parity)
 
 def dedup_key(record_class: str, identifiers: dict[str, str]) -> str | None:
-    for name in DEDUP_PRECEDENCE[record_class]:
-        value = str(identifiers.get(name) or "").strip()
-        if value:
-            return f"{record_class}|{name}|{value.lower()}"
-    return None
+    return _core_dedup_key(record_class, identifiers)
 
 
 def make_record_id(provider_id: str, record_class: str, identifiers: dict[str, str]) -> str:
-    basis = dedup_key(record_class, identifiers) or json.dumps(sorted(identifiers.items()), sort_keys=True,
-                                                               ensure_ascii=False, separators=(",", ":"), default=str)
-    return "rsr:" + hashlib.sha1(f"{provider_id}|{basis}".encode("utf-8")).hexdigest()
+    return _core_make_record_id(provider_id, record_class, identifiers)
 
 
 def check_record(record: dict[str, Any]) -> dict[str, Any]:
-    """The Core conformance rules an executor must satisfy before returning a record (raises ValueError)."""
-    if record.get("schema") != RECORD_CONTRACT:
-        raise ValueError("wrong contract")
-    rc = record.get("record_class")
-    if rc not in DEDUP_PRECEDENCE:
-        raise ValueError("unknown record class")
-    ids = record.get("identifiers") or {}
-    if not ids or record.get("record_id") != make_record_id(record["provider_id"], rc, ids):
-        raise ValueError("record_id is not deterministic for provider, class and identifiers")
-    if not str(record.get("title") or "").strip():
-        raise ValueError("title required")
-    missing = [k for k in REQUIRED_METADATA.get(rc, ()) if not (record.get("metadata") or {}).get(k)]
-    if missing:
-        raise ValueError(f"{rc} requires metadata: {', '.join(missing)}")
-    access = record.get("access") or {}
-    url = access.get("url")
-    if access.get("state") in OPENABLE and not (url and urlparse(url).scheme == "https"):
-        raise ValueError("openable access state requires an https url")
-    for value in _urls(record):
-        if FEE_HOSTS.search(urlparse(value).hostname or ""):
-            raise ValueError("fee-bearing PACER/CM-ECF urls are prohibited")
-    issued = record.get("issued")
-    if issued is not None and not re.fullmatch(r"\d{4}(-\d{2}(-\d{2})?)?", issued):
-        raise ValueError("issued must be YYYY, YYYY-MM or YYYY-MM-DD")
-    return record
+    """A04: the full Core contract (types, rights, provenance, access invariants, closed key sets), not a subset.
+    Raises ValueError (pydantic's ValidationError is one). Returns the normalized record."""
+    if not isinstance(record, dict):
+        raise ValueError("a record must be an object")
+    return _core_validate_record(record).model_dump(mode="json", by_alias=True)
 
 
-def _urls(value: Any):
-    if isinstance(value, str) and value.startswith(("http://", "https://")):
-        yield value
-    elif isinstance(value, dict):
-        for v in value.values():
-            yield from _urls(v)
-    elif isinstance(value, list):
-        for v in value:
-            yield from _urls(v)
+def servable_core_record(record: dict[str, Any]) -> dict[str, Any]:
+    """A Core legal/official record the Library may pass on: conforming, executed by Core, rights allow it."""
+    item = check_record(record)
+    if item["provider_id"] not in CORE_PROVIDERS or item["provenance"]["executor"] != "core-live-data":
+        raise ValueError("not a Core-executed research source record")
+    if item["rights"]["redistribution"] not in SERVABLE_REDISTRIBUTION:
+        raise ValueError(f"rights do not allow redistribution ({item['rights']['redistribution']})")
+    return item
 
 
 def _now() -> datetime:
@@ -273,13 +245,23 @@ class OpenLibraryClient:
 
     def _get(self, path: str, params: dict[str, Any] | None, *, ttl: float, stale: float = 7 * 86400,
              host: str = OL_HOST, binary: bool = False, redirects: int = 2) -> tuple[Any, dict[str, Any]]:
+        """Returns (value, meta). A04: ``meta`` always describes the provider response the value came from — its
+        final endpoint (after same-host redirects), the SHA-256 of its body and when it was retrieved — whether the
+        value is served from the network, the fresh cache or the stale cache. ``cache`` reports which, and
+        ``cache_age_seconds`` how old the cached response is; staleness never rewrites the evidence."""
         query = urlencode({k: v for k, v in (params or {}).items() if v not in (None, "")})
         url = f"https://{host}{path}" + (f"?{query}" if query else "")
         key = ("bin:" if binary else "json:") + url
         now = self.wall()
+
+        def served(hit: tuple[Any, dict[str, Any]], cache: str, **extra: Any) -> tuple[Any, dict[str, Any]]:
+            value, evidence = hit
+            return value, {**evidence, "cache": cache, "requested": url,
+                           "cache_age_seconds": max(0, int(now - evidence["retrieved_epoch"])), **extra}
+
         hit = self.cache.get(key, now)
         if hit:
-            return hit[0], {"cache": "fresh", "endpoint": url}
+            return served(hit[0], "fresh")
         try:
             self.gate.acquire()
             response = self.client.get(url)
@@ -311,19 +293,18 @@ class OpenLibraryClient:
             if isinstance(exc, ProviderUnavailable):
                 stale_hit = self.cache.get(key, now, allow_stale=True)
                 if stale_hit:
-                    return stale_hit[0], {"cache": "stale", "endpoint": url, "live_error": str(exc)}
+                    return served(stale_hit[0], "stale", live_error=str(exc))
             raise
         except (httpx.HTTPError, ValueError) as exc:
             self.gate.failure()
             stale_hit = self.cache.get(key, now, allow_stale=True)
             if stale_hit:
-                return stale_hit[0], {"cache": "stale", "endpoint": url, "live_error": "Open Library unreachable"}
+                return served(stale_hit[0], "stale", live_error="Open Library unreachable")
             raise ProviderUnavailable("Open Library unreachable") from exc
-        self.cache.put(key, value, now, ttl, stale)
-        meta = {"cache": "network", "endpoint": url}
-        if not binary:
-            meta["sha256"] = hashlib.sha256(body).hexdigest()
-        return value, meta
+        evidence = {"endpoint": url, "sha256": hashlib.sha256(body).hexdigest(), "retrieved_epoch": now,
+                    "retrieved_at": datetime.fromtimestamp(now, timezone.utc).isoformat()}
+        self.cache.put(key, (value, evidence), now, ttl, stale)
+        return served((value, evidence), "network")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -337,10 +318,21 @@ class OpenLibraryProvider:
         self.covers_enabled = covers_enabled
         self.cover_route = cover_route
 
-    def _prov(self, meta: dict[str, Any], retrieved: str) -> dict[str, Any]:
+    _CACHE_STATUS = {"network": "network", "fresh": "fresh-cache", "stale": "stale-cache"}
+
+    def _prov(self, meta: dict[str, Any], supporting: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """A04: provenance is the evidence of the response the record came from (never a hash of the URL, never the
+        time it was served), plus every further response that supplied author names or access."""
         return {"provider_id": self.provider_id, "executor": "library-backend", "executor_version": EXECUTOR_VERSION,
-                "endpoint": meta["endpoint"], "retrieved_at": retrieved,
-                "response_sha256": meta.get("sha256") or hashlib.sha256(meta["endpoint"].encode()).hexdigest()}
+                "endpoint": meta["endpoint"], "retrieved_at": meta["retrieved_at"], "response_sha256": meta["sha256"],
+                "cache_status": self._CACHE_STATUS[meta["cache"]], "supporting_lookups": supporting or []}
+
+    @staticmethod
+    def _supporting(meta: dict[str, Any] | None, purpose: str) -> list[dict[str, Any]]:
+        if not meta:
+            return []
+        return [{"purpose": purpose, "endpoint": meta["endpoint"], "retrieved_at": meta["retrieved_at"],
+                 "response_sha256": meta["sha256"]}]
 
     def _cover(self, cover_id: Any) -> dict[str, Any] | None:
         if not self.covers_enabled or not str(cover_id or "").isdigit() or int(cover_id) <= 0:
@@ -376,7 +368,7 @@ class OpenLibraryProvider:
         params = {**self.build_query(q, field), "fields": SEARCH_FIELDS, "limit": max(1, min(limit, 20)),
                   "page": max(1, min(page, 50))}
         data, meta = self.client._get("/search.json", params, ttl=12 * 3600)
-        retrieved = _now().isoformat()
+        retrieved = meta["retrieved_at"]
         records = []
         for doc in data.get("docs") or []:
             if not isinstance(doc, dict):
@@ -400,20 +392,20 @@ class OpenLibraryProvider:
                           "publishers_sample": _texts(doc.get("publisher"), 5), "cover": self._cover(doc.get("cover_i")),
                           "citation_note": "Cite a specific edition: choose one from this work's editions."},
                 access=_access_from_search(doc, retrieved, "best available edition of the work"),
-                provenance=self._prov(meta, retrieved),
+                provenance=self._prov(meta),
                 relationships=[{"relation": "authored-by", "target_class": "person", "target_identifier": k}
                                for k in author_keys[:30] if _olid(k)],
             ))
         return {"provider": self.provider_id, "query": q, "field": field, "page": params["page"],
                 "total": int(data.get("numFound") or data.get("num_found") or 0), "items": records, "cache": meta["cache"],
+                "cache_age_seconds": meta["cache_age_seconds"],
                 **({"live_error": meta["live_error"]} if meta.get("live_error") else {})}
 
     def work(self, olid: str) -> dict[str, Any]:
         if not OLID.fullmatch(olid) or not olid.endswith("W"):
             raise ValueError("Not an Open Library work id")
         data, meta = self.client._get(f"/works/{olid}.json", None, ttl=7 * 86400)
-        retrieved = _now().isoformat()
-        names, _ = self.client._get("/search.json", {"q": f"key:/works/{olid}", "fields": "author_name,author_key,edition_count,ebook_access,ia,first_publish_year", "limit": 1}, ttl=7 * 86400)
+        names, names_meta = self.client._get("/search.json", {"q": f"key:/works/{olid}", "fields": "author_name,author_key,edition_count,ebook_access,ia,first_publish_year", "limit": 1}, ttl=7 * 86400)
         doc = (names.get("docs") or [{}])[0] if isinstance(names, dict) else {}
         description = _text(data.get("description"), 4000)
         return self._record(
@@ -423,11 +415,11 @@ class OpenLibraryProvider:
             subjects=_texts(data.get("subjects"), 25),
             metadata={"description": description, "edition_count": int(doc.get("edition_count") or 0),
                       "record_url": f"https://openlibrary.org/works/{olid}", "cover": self._cover((data.get("covers") or [None])[0])},
-            access=_access_from_search(doc, retrieved, "best available edition of the work"),
-            provenance=self._prov(meta, retrieved))
+            access=_access_from_search(doc, names_meta["retrieved_at"], "best available edition of the work"),
+            provenance=self._prov(meta, self._supporting(names_meta, "author-names-and-access")))
 
     def _edition_record(self, data: dict[str, Any], meta: dict[str, Any], retrieved: str, availability: dict | None,
-                        authors: list[str]) -> dict[str, Any]:
+                        authors: list[str], supporting: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         olid = _olid(data.get("key"))
         if not olid:
             raise NotFound("edition without key")
@@ -461,41 +453,43 @@ class OpenLibraryProvider:
                                                          for x in data.get("languages") or [] if isinstance(x, dict)][:5],
                       "work": works[0] if works else "", "edition_status": "verified",
                       "record_url": f"https://openlibrary.org/books/{olid}", "cover": self._cover((data.get("covers") or [None])[0])},
-            access=access, provenance=self._prov(meta, retrieved),
+            access=access, provenance=self._prov(meta, supporting),
             relationships=[{"relation": "edition-of", "target_class": "bibliographic-work", "target_identifier": w} for w in works if w])
 
     def editions(self, work_olid: str, *, limit: int = 20, offset: int = 0) -> dict[str, Any]:
         if not OLID.fullmatch(work_olid) or not work_olid.endswith("W"):
             raise ValueError("Not an Open Library work id")
         data, meta = self.client._get(f"/works/{work_olid}/editions.json", {"limit": max(1, min(limit, 50)), "offset": max(0, min(offset, 5000))}, ttl=7 * 86400)
-        retrieved = _now().isoformat()
-        work_doc = self._lookup(f"key:/works/{work_olid}")
+        retrieved = meta["retrieved_at"]
+        work_doc, work_meta = self._lookup(f"key:/works/{work_olid}")
         authors = _texts((work_doc or {}).get("author_name"), 30)
+        supporting = self._supporting(work_meta, "author-names") if authors else []
         items = []
         for row in data.get("entries") or []:
             if isinstance(row, dict):
                 try:
-                    items.append(self._edition_record(row, meta, retrieved, None, authors))
+                    items.append(self._edition_record(row, meta, retrieved, None, authors, supporting))
                 except (NotFound, ValueError):
                     continue
         return {"provider": self.provider_id, "work": work_olid, "total": int(data.get("size") or len(items)),
-                "items": items, "cache": meta["cache"]}
+                "items": items, "cache": meta["cache"], "cache_age_seconds": meta["cache_age_seconds"]}
 
-    def _lookup(self, query: str, fields: str = "author_name,author_key,ebook_access,ia") -> dict[str, Any] | None:
-        """One search.json call for author names and access (batch endpoint, as Open Library asks)."""
+    def _lookup(self, query: str, fields: str = "author_name,author_key,ebook_access,ia") -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """One search.json call for author names and access (batch endpoint, as Open Library asks), with the
+        evidence of that response (A04: retained as a supporting lookup whenever it supplies record content)."""
         try:
-            data, _ = self.client._get("/search.json", {"q": query, "fields": fields, "limit": 1}, ttl=86400)
+            data, meta = self.client._get("/search.json", {"q": query, "fields": fields, "limit": 1}, ttl=86400)
         except (ProviderUnavailable, NotFound):
-            return None
+            return None, None
         docs = data.get("docs") or []
-        return docs[0] if docs and isinstance(docs[0], dict) else None
+        return (docs[0], meta) if docs and isinstance(docs[0], dict) else (None, meta)
 
     def _single_edition(self, data: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
-        retrieved = _now().isoformat()
+        retrieved = meta["retrieved_at"]
         olid = _olid(data.get("key"))
         # Live 2026-12-13: asking for the work-level ebook_access/ia as well makes Open Library return an empty
         # editions block, so the edition lookup asks only for author names and the edition sub-document.
-        doc = self._lookup(f"edition_key:{olid}", "key,author_name,author_key,editions,editions.key,editions.ebook_access,editions.ia") if olid else None
+        doc, lookup_meta = self._lookup(f"edition_key:{olid}", "key,author_name,author_key,editions,editions.key,editions.ebook_access,editions.ia") if olid else (None, None)
         access = None
         # Availability must be the edition's own: the work-level ebook_access/ia describe the best edition of the work,
         # which may be another language or printing (live test 2026-12-13: OL7353617M got a Polish translation's scan).
@@ -505,11 +499,14 @@ class OpenLibraryProvider:
             own = dict(sub[0])
             scan = _text(data.get("ocaid"), 200) or next(iter(_texts(own.get("ia"), 1)), "")
             own["ia"] = [scan] if scan else []
-            access = _access_from_search(own, retrieved, "reported for this edition")
+            access = _access_from_search(own, lookup_meta["retrieved_at"], "reported for this edition")
             if access["state"] != "metadata-only" and not scan:
-                access = {"state": "unknown", "url": None, "checked_at": retrieved,
+                access = {"state": "unknown", "url": None, "checked_at": lookup_meta["retrieved_at"],
                           "basis": "Open Library reports availability for this edition but no scan identifier"}
-        return self._edition_record(data, meta, retrieved, access, _texts((doc or {}).get("author_name"), 30))
+        authors = _texts((doc or {}).get("author_name"), 30)
+        purpose = "author-names-and-access" if sub and authors else "access" if sub else "author-names" if authors else ""
+        supporting = self._supporting(lookup_meta, purpose) if purpose else []
+        return self._edition_record(data, meta, retrieved, access, authors, supporting)
 
     def edition(self, olid: str) -> dict[str, Any]:
         if not OLID.fullmatch(olid) or not olid.endswith("M"):
@@ -540,10 +537,18 @@ class OpenLibraryProvider:
 # Unified external discovery (Library = discovery host; Core legal records are read, never fetched live here)
 
 class CoreRecordsClient:
-    def __init__(self, base_url: str, *, transport: httpx.BaseTransport | None = None, timeout: float = 5.0) -> None:
+    """Reads Core's persisted research-source records with the service credential (A02: X-SC-Service-Key; Core's
+    research routes do not depend on public reads). Every record is re-validated against the full contract and the
+    rights-aware boundary at this read boundary (A04/A05); anything else is dropped, never repaired."""
+
+    def __init__(self, base_url: str, *, service_key: str, transport: httpx.BaseTransport | None = None,
+                 timeout: float = 5.0) -> None:
+        if not service_key:
+            raise ValueError("Core research-source service key is not configured")
         self.base_url = base_url.rstrip("/")
         self.client = httpx.Client(transport=transport, timeout=timeout, follow_redirects=False,
-                                   headers={"Accept": "application/json", "User-Agent": f"SustainableCatalystLibrary/{EXECUTOR_VERSION}"})
+                                   headers={"Accept": "application/json", "User-Agent": f"SustainableCatalystLibrary/{EXECUTOR_VERSION}",
+                                            "X-SC-Service-Key": service_key})
 
     def search(self, q: str, *, limit: int, record_class: str | None = None) -> list[dict[str, Any]]:
         params = {"q": q, "limit": limit, **({"record_class": record_class} if record_class else {})}
@@ -554,9 +559,9 @@ class CoreRecordsClient:
         out = []
         for item in items:
             try:
-                out.append(check_record(item))
+                out.append(servable_core_record(item))
             except (ValueError, KeyError, TypeError):
-                continue  # a non-conforming record is dropped, never repaired
+                continue  # a non-conforming or non-redistributable record is dropped, never repaired
         return out
 
 
@@ -568,17 +573,17 @@ class CoreRecordsClient:
             raise NotFound(record_id)
         if response.status_code != 200 or len(response.content) > MAX_RESPONSE:
             raise ProviderUnavailable(f"Core research sources returned {response.status_code}")
-        item = check_record(response.json().get("item") or {})
+        try:
+            item = servable_core_record(response.json().get("item") or {})
+        except (ValueError, KeyError, TypeError) as exc:
+            raise NotFound(record_id) from exc
         if item["record_id"] != record_id:
             raise ProviderUnavailable("Core returned a different record")
         return item
 
 
-LEGAL_CLASSES = ("judicial-opinion", "court-docket", "court-filing", "legislation", "regulation", "official-document")
-
-
 def unified_discover(q: str, *, books: OpenLibraryProvider | None, core: CoreRecordsClient | None, classes: list[str],
-                     limit: int = 10) -> dict[str, Any]:
+                     limit: int = 10, core_status: str = "disabled") -> dict[str, Any]:
     """Fan out by record class; each source reports its own status, so one failure never empties the page."""
     sections, seen = [], set()
     want_books = any(c.startswith("bibliographic") for c in classes) or not classes
@@ -599,7 +604,7 @@ def unified_discover(q: str, *, books: OpenLibraryProvider | None, core: CoreRec
                 sections.append({"source": "provider:openlibrary", "status": "invalid-query", "message": str(exc), "items": []})
     if want_legal:
         if core is None:
-            sections.append({"source": "core:research-sources", "status": "disabled", "items": []})
+            sections.append({"source": "core:research-sources", "status": core_status, "items": []})
         else:
             try:
                 items = []
@@ -611,8 +616,22 @@ def unified_discover(q: str, *, books: OpenLibraryProvider | None, core: CoreRec
                                  "note": "Persisted legal and official records; no live court or GovInfo request was made."})
             except (ProviderUnavailable, httpx.HTTPError, ValueError) as exc:
                 sections.append({"source": "core:research-sources", "status": "unavailable", "message": str(exc)[:200], "items": []})
-    return {"schema": "sc-library-external-discovery/1.0", "record_contract": RECORD_CONTRACT, "query": q,
+    return {"schema": "sc-library-external-discovery/1.0", "record_contract": RECORD_CONTRACT,
+            "record_contract_revision": RECORD_CONTRACT_REVISION, "query": q,
             "classes": classes, "sections": sections}
+
+
+def _secret(name: str) -> str:
+    """A credential from NAME or from the file named by NAME_FILE (never logged, never defaulted)."""
+    value = os.getenv(name, "").strip()
+    path = os.getenv(name + "_FILE", "").strip()
+    if not value and path:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                value = handle.read().strip()
+        except OSError:
+            value = ""
+    return value
 
 
 def settings_from_env() -> dict[str, Any]:
@@ -621,6 +640,7 @@ def settings_from_env() -> dict[str, Any]:
             "discovery": flag("SC_LIBRARY_EXTERNAL_DISCOVERY"),
             "contact": os.getenv("SC_LIBRARY_OPENLIBRARY_CONTACT", "").strip(),
             "core_url": os.getenv("SC_LIBRARY_CORE_RESEARCH_SOURCES_URL", "").strip(),
+            "core_service_key": _secret("SC_LIBRARY_CORE_SERVICE_KEY"),
             "per_client_per_minute": int(os.getenv("SC_LIBRARY_EXTERNAL_PER_CLIENT_PER_MINUTE", "30") or 30)}
 
 
@@ -670,7 +690,13 @@ def build_router(config: dict[str, Any] | None = None, *, ol_transport: httpx.Ba
     headers = {"X-Robots-Tag": "noindex, nofollow", "Cache-Control": "private, max-age=300"}
     client = OpenLibraryClient(contact=cfg.get("contact", ""), transport=ol_transport, gate=gate) if cfg.get("openlibrary") else None
     books = OpenLibraryProvider(client, covers_enabled=bool(cfg.get("covers")), cover_route=prefix + "/books/covers") if client else None
-    core = CoreRecordsClient(cfg["core_url"], transport=core_transport) if cfg.get("discovery") and cfg.get("core_url") else None
+    core = None
+    core_status = "disabled"
+    if cfg.get("discovery") and cfg.get("core_url"):
+        if cfg.get("core_service_key"):
+            core = CoreRecordsClient(cfg["core_url"], service_key=cfg["core_service_key"], transport=core_transport)
+        else:
+            core_status = "not-configured"  # A02: fails closed without the service credential
 
     def _books() -> OpenLibraryProvider:
         if books is None:
@@ -694,7 +720,7 @@ def build_router(config: dict[str, Any] | None = None, *, ol_transport: httpx.Ba
         return JSONResponse({"schema": "sc-library-external-sources/1.0", "record_contract": RECORD_CONTRACT, "providers": [
             {"provider_id": "provider:openlibrary", "enabled": books is not None, "covers": bool(books and books.covers_enabled),
              "identified": bool(cfg.get("contact")), **(client.gate.state() if client else {})},
-            {"provider_id": "core:research-sources", "enabled": core is not None,
+            {"provider_id": "core:research-sources", "enabled": core is not None, "status": "ok" if core else core_status,
              "serving": "persisted records only (CourtListener, RECAP archive, GovInfo)"}]}, headers=headers)
 
     @router.get("/books/search")
@@ -746,7 +772,8 @@ def build_router(config: dict[str, Any] | None = None, *, ol_transport: httpx.Ba
                  limit: int = Query(default=10, ge=1, le=20)):
         if not cfg.get("discovery"):
             raise HTTPException(status_code=404, detail="Not found")
-        wanted = [c for c in (x.strip() for x in classes.split(",")) if c in DEDUP_PRECEDENCE]
-        return JSONResponse(unified_discover(q, books=books, core=core, classes=wanted, limit=limit), headers=headers)
+        wanted = [c for c in (x.strip() for x in classes.split(",")) if c in RECORD_CLASSES]
+        return JSONResponse(unified_discover(q, books=books, core=core, classes=wanted, limit=limit, core_status=core_status),
+                            headers=headers)
 
     return router
