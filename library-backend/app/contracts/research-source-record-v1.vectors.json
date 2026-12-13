@@ -1,0 +1,502 @@
+{
+  "access_states": [
+    "metadata-only",
+    "full-text-public",
+    "full-text-borrowable",
+    "full-text-restricted",
+    "filing-available-free",
+    "filing-not-in-archive",
+    "unknown"
+  ],
+  "contract": "sc.core.research-source-record.v1",
+  "json_schema": {
+    "$defs": {
+      "Access": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Basis",
+            "type": "string"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/$defs/AccessState"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Url"
+          }
+        },
+        "required": [
+          "state",
+          "checked_at",
+          "basis"
+        ],
+        "title": "Access",
+        "type": "object"
+      },
+      "AccessState": {
+        "description": "What a reader can open, independent of what metadata exists.",
+        "enum": [
+          "metadata-only",
+          "full-text-public",
+          "full-text-borrowable",
+          "full-text-restricted",
+          "filing-available-free",
+          "filing-not-in-archive",
+          "unknown"
+        ],
+        "title": "AccessState",
+        "type": "string"
+      },
+      "Contributor": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Family"
+          },
+          "given": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Given"
+          },
+          "identifiers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Identifiers",
+            "type": "object"
+          },
+          "literal": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Literal"
+          },
+          "role": {
+            "default": "author",
+            "enum": [
+              "author",
+              "editor",
+              "judge",
+              "court",
+              "party",
+              "sponsor",
+              "agency",
+              "issuing-body",
+              "contributor"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "title": "Contributor",
+        "type": "object"
+      },
+      "Provenance": {
+        "additionalProperties": false,
+        "properties": {
+          "connector_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Connector Run Id"
+          },
+          "endpoint": {
+            "maxLength": 2000,
+            "minLength": 8,
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "executor": {
+            "enum": [
+              "core-live-data",
+              "library-backend"
+            ],
+            "title": "Executor",
+            "type": "string"
+          },
+          "executor_version": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Executor Version",
+            "type": "string"
+          },
+          "provider_id": {
+            "maxLength": 120,
+            "minLength": 3,
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "response_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Response Sha256",
+            "type": "string"
+          },
+          "retrieved_at": {
+            "format": "date-time",
+            "title": "Retrieved At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_id",
+          "executor",
+          "executor_version",
+          "endpoint",
+          "retrieved_at",
+          "response_sha256"
+        ],
+        "title": "Provenance",
+        "type": "object"
+      },
+      "RecordClass": {
+        "enum": [
+          "bibliographic-work",
+          "bibliographic-edition",
+          "judicial-opinion",
+          "court-docket",
+          "court-filing",
+          "legislation",
+          "regulation",
+          "official-document"
+        ],
+        "title": "RecordClass",
+        "type": "string"
+      },
+      "Relationship": {
+        "additionalProperties": false,
+        "properties": {
+          "relation": {
+            "enum": [
+              "edition-of",
+              "has-edition",
+              "authored-by",
+              "about-subject",
+              "cites",
+              "cited-by",
+              "filed-in",
+              "decided-in",
+              "amends",
+              "codified-at",
+              "implements",
+              "same-as"
+            ],
+            "title": "Relation",
+            "type": "string"
+          },
+          "target_class": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RecordClass"
+              },
+              {
+                "enum": [
+                  "person",
+                  "subject",
+                  "court",
+                  "publication"
+                ],
+                "type": "string"
+              }
+            ],
+            "title": "Target Class"
+          },
+          "target_identifier": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Target Identifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "relation",
+          "target_class",
+          "target_identifier"
+        ],
+        "title": "Relationship",
+        "type": "object"
+      },
+      "Rights": {
+        "additionalProperties": false,
+        "properties": {
+          "attribution": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Attribution",
+            "type": "string"
+          },
+          "license_label": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "License Label",
+            "type": "string"
+          },
+          "redistribution": {
+            "enum": [
+              "allowed",
+              "metadata-only",
+              "link-only",
+              "restricted",
+              "unknown"
+            ],
+            "title": "Redistribution",
+            "type": "string"
+          },
+          "terms_reference": {
+            "maxLength": 1000,
+            "minLength": 3,
+            "title": "Terms Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "license_label",
+          "attribution",
+          "redistribution",
+          "terms_reference"
+        ],
+        "title": "Rights",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "access": {
+        "$ref": "#/$defs/Access"
+      },
+      "contributors": {
+        "items": {
+          "$ref": "#/$defs/Contributor"
+        },
+        "maxItems": 200,
+        "title": "Contributors",
+        "type": "array"
+      },
+      "identifiers": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "minProperties": 1,
+        "title": "Identifiers",
+        "type": "object"
+      },
+      "issued": {
+        "anyOf": [
+          {
+            "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Issued"
+      },
+      "metadata": {
+        "additionalProperties": true,
+        "title": "Metadata",
+        "type": "object"
+      },
+      "metadata_availability_is_not_full_text": {
+        "const": true,
+        "default": true,
+        "title": "Metadata Availability Is Not Full Text",
+        "type": "boolean"
+      },
+      "provenance": {
+        "$ref": "#/$defs/Provenance"
+      },
+      "provider_id": {
+        "maxLength": 120,
+        "minLength": 3,
+        "title": "Provider Id",
+        "type": "string"
+      },
+      "record_class": {
+        "$ref": "#/$defs/RecordClass"
+      },
+      "record_id": {
+        "pattern": "^rsr:[0-9a-f]{40}$",
+        "title": "Record Id",
+        "type": "string"
+      },
+      "record_is_not_evidence": {
+        "const": true,
+        "default": true,
+        "title": "Record Is Not Evidence",
+        "type": "boolean"
+      },
+      "relationships": {
+        "items": {
+          "$ref": "#/$defs/Relationship"
+        },
+        "maxItems": 200,
+        "title": "Relationships",
+        "type": "array"
+      },
+      "rights": {
+        "$ref": "#/$defs/Rights"
+      },
+      "schema": {
+        "const": "sc.core.research-source-record.v1",
+        "default": "sc.core.research-source-record.v1",
+        "title": "Schema",
+        "type": "string"
+      },
+      "subjects": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 60,
+        "title": "Subjects",
+        "type": "array"
+      },
+      "title": {
+        "maxLength": 2000,
+        "minLength": 1,
+        "title": "Title",
+        "type": "string"
+      }
+    },
+    "required": [
+      "record_id",
+      "record_class",
+      "provider_id",
+      "title",
+      "identifiers",
+      "access",
+      "rights",
+      "provenance"
+    ],
+    "title": "ResearchSourceRecord",
+    "type": "object"
+  },
+  "record_classes": [
+    "bibliographic-work",
+    "bibliographic-edition",
+    "judicial-opinion",
+    "court-docket",
+    "court-filing",
+    "legislation",
+    "regulation",
+    "official-document"
+  ],
+  "vectors": [
+    {
+      "dedup_key": "bibliographic-work|openlibrary_work|ol45804w",
+      "identifiers": {
+        "openlibrary_work": "OL45804W"
+      },
+      "provider_id": "provider:openlibrary",
+      "record_class": "bibliographic-work",
+      "record_id": "rsr:2aa7653281824bc584947a57c00ced3f712bfe30"
+    },
+    {
+      "dedup_key": "bibliographic-edition|isbn13|9780140328721",
+      "identifiers": {
+        "isbn13": "9780140328721",
+        "openlibrary_edition": "OL7353617M"
+      },
+      "provider_id": "provider:openlibrary",
+      "record_class": "bibliographic-edition",
+      "record_id": "rsr:bc8274b801c8800c075e1a74ef0a200f08a12922"
+    },
+    {
+      "dedup_key": "bibliographic-edition|openlibrary_edition|ol1m",
+      "identifiers": {
+        "openlibrary_edition": "OL1M"
+      },
+      "provider_id": "provider:openlibrary",
+      "record_class": "bibliographic-edition",
+      "record_id": "rsr:021e157f232698d047022533fd6a68aaf1710c75"
+    },
+    {
+      "dedup_key": "judicial-opinion|courtlistener_cluster|2812209",
+      "identifiers": {
+        "courtlistener_cluster": "2812209",
+        "reporter_citation": "576 U.S. 644"
+      },
+      "provider_id": "provider:courtlistener",
+      "record_class": "judicial-opinion",
+      "record_id": "rsr:a5dc166b9fb8c344e76a36c92c2ff0b651a3093c"
+    },
+    {
+      "dedup_key": "court-filing|courtlistener_recap_document|111",
+      "identifiers": {
+        "courtlistener_recap_document": "111",
+        "pacer_doc_id": "04501234567"
+      },
+      "provider_id": "provider:courtlistener-recap",
+      "record_class": "court-filing",
+      "record_id": "rsr:a92192d193ea13fd1f12c1eb67a947842ee72544"
+    },
+    {
+      "dedup_key": "legislation|govinfo_package|plaw-117publ169",
+      "identifiers": {
+        "govinfo_package": "PLAW-117publ169"
+      },
+      "provider_id": "provider:govinfo",
+      "record_class": "legislation",
+      "record_id": "rsr:b07b8de2f9a5f0bcd421eb51fc7e532d0772a847"
+    },
+    {
+      "dedup_key": "regulation|govinfo_granule|cfr-2023-title40-vol2-sec50-1",
+      "identifiers": {
+        "govinfo_granule": "CFR-2023-title40-vol2-sec50-1",
+        "govinfo_package": "CFR-2023-title40-vol2"
+      },
+      "provider_id": "provider:govinfo",
+      "record_class": "regulation",
+      "record_id": "rsr:bf471d72b8bfffda29cbecf8302b9dbaa6d2bd67"
+    }
+  ]
+}
