@@ -121,6 +121,7 @@ def test_lookups_that_supply_author_names_or_access_are_retained_as_evidence():
     assert edition["access"]["checked_at"] == support[0]["retrieved_at"]  # access dated by the response it came from
     work = books.work("OL45804W")
     assert work["provenance"]["supporting_lookups"][0]["purpose"] == "author-names-and-access"
+    assert work["access"]["state"] == "unknown" and work["access"]["url"] is None  # A05: a work is not a manifestation
     editions = books.editions("OL45804W")["items"]
     assert all(e["provenance"]["supporting_lookups"][0]["purpose"] == "author-names" for e in editions)
     for record in [edition, work, *editions]:
