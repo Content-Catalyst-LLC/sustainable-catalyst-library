@@ -87,8 +87,11 @@ def test_field_scoped_search_returns_conforming_work_records_with_separate_acces
     assert work["record_class"] == "bibliographic-work"
     assert work["identifiers"] == {"openlibrary_work": "OL45804W"}
     assert work["metadata"]["edition_count"] == 189
-    assert work["access"]["state"] == "full-text-borrowable"  # borrowable is never labelled open access
-    assert "loan required" in work["access"]["basis"]
+    # A05 (live finding 2026-12-14): a work is not a manifestation, so it carries no access state or scan link;
+    # the best-edition value is only an unlinked hint (it can belong to a translation).
+    assert work["access"]["state"] == "unknown" and work["access"]["url"] is None
+    assert "depends on the edition" in work["access"]["basis"] and "ebook_access=borrowable" in work["access"]["basis"]
+    assert work["metadata"]["best_edition_ebook_access"] == "borrowable"
     assert work["metadata"].get("cover") is None  # covers off by default
     assert work["record_is_not_evidence"] is True
     assert {"q": "x"} == ers.OpenLibraryProvider.build_query("x", "any")

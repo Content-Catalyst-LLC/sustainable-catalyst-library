@@ -158,6 +158,17 @@ def _access_from_search(doc: dict[str, Any], checked: str, basis_scope: str) -> 
     return {"state": "unknown", "url": None, "checked_at": checked, "basis": f"Open Library did not report ebook_access ({basis_scope})"}
 
 
+def _work_access(doc: dict[str, Any], checked: str) -> dict[str, Any]:
+    """A work is not a manifestation (Codex A05). Open Library's work-level ``ebook_access``/``ia`` describe its *best
+    available edition*, which can be another language or translation (live: the English work linked a Polish scan).
+    So a work record never carries an access state or scan link; readers choose an edition, whose own availability is
+    looked up. The best-edition value is kept only as an unlinked hint in metadata."""
+    reported = _text(doc.get("ebook_access"), 40)
+    hint = f"; Open Library reports ebook_access={reported} for its best available edition, which may be another edition or language" if reported else ""
+    return {"state": "unknown", "url": None, "checked_at": checked,
+            "basis": f"Work-level record: availability depends on the edition{hint}. Choose an edition to check access."}
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Transport: rate limit, cache, circuit
 
@@ -390,8 +401,9 @@ class OpenLibraryProvider:
                 metadata={"edition_count": int(doc.get("edition_count") or 0), "first_publish_year": doc.get("first_publish_year"),
                           "languages": _texts(doc.get("language"), 10, 10), "record_url": f"https://openlibrary.org/works/{work}",
                           "publishers_sample": _texts(doc.get("publisher"), 5), "cover": self._cover(doc.get("cover_i")),
-                          "citation_note": "Cite a specific edition: choose one from this work's editions."},
-                access=_access_from_search(doc, retrieved, "best available edition of the work"),
+                          "citation_note": "Cite a specific edition: choose one from this work's editions.",
+                          "best_edition_ebook_access": _text(doc.get("ebook_access"), 40) or None},
+                access=_work_access(doc, retrieved),
                 provenance=self._prov(meta),
                 relationships=[{"relation": "authored-by", "target_class": "person", "target_identifier": k}
                                for k in author_keys[:30] if _olid(k)],
@@ -415,7 +427,7 @@ class OpenLibraryProvider:
             subjects=_texts(data.get("subjects"), 25),
             metadata={"description": description, "edition_count": int(doc.get("edition_count") or 0),
                       "record_url": f"https://openlibrary.org/works/{olid}", "cover": self._cover((data.get("covers") or [None])[0])},
-            access=_access_from_search(doc, names_meta["retrieved_at"], "best available edition of the work"),
+            access=_work_access(doc, names_meta["retrieved_at"]),
             provenance=self._prov(meta, self._supporting(names_meta, "author-names-and-access")))
 
     def _edition_record(self, data: dict[str, Any], meta: dict[str, Any], retrieved: str, availability: dict | None,
