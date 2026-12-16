@@ -865,6 +865,17 @@ app.include_router(_build_external_sources_router())
 
 
 @app.middleware("http")
+async def _external_sources_response_headers(request: Request, call_next):
+    # A09: every external-sources response is non-indexable; error responses (404/422/429/503) are never cached.
+    response = await call_next(request)
+    if request.url.path.startswith("/api/library/v1/external"):
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        if response.status_code >= 400:
+            response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.middleware("http")
 async def request_context(request: Request, call_next):
     started = perf_counter()
     response = await call_next(request)
