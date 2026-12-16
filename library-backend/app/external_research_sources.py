@@ -64,6 +64,25 @@ class NotFound(LookupError):
     pass
 
 
+class ProviderThrottled(ProviderUnavailable):
+    """A08: the upstream (Core or its provider budget) asked us to wait; distinct from unavailable and from missing."""
+
+    def __init__(self, message: str, retry_after: int = 60) -> None:
+        super().__init__(message)
+        self.retry_after = max(1, min(int(retry_after), 86400))
+
+
+def _retry_after(header: str | None) -> int:
+    raw = (header or "").strip()
+    if raw.isdigit():
+        return int(raw)
+    try:
+        from email.utils import parsedate_to_datetime
+        return int((parsedate_to_datetime(raw) - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError, IndexError):
+        return 60
+
+
 MALFORMED = "Open Library returned a malformed response"
 _SHAPE_ERRORS = (TypeError, AttributeError, KeyError, IndexError, ValueError)
 
@@ -664,31 +683,51 @@ class CoreRecordsClient:
                                    headers={"Accept": "application/json", "User-Agent": f"SustainableCatalystLibrary/{EXECUTOR_VERSION}",
                                             "X-SC-Service-Key": service_key})
 
-    def search(self, q: str, *, limit: int, record_class: str | None = None) -> list[dict[str, Any]]:
-        params = {"q": q, "limit": limit, **({"record_class": record_class} if record_class else {})}
-        response = self.client.get(self.base_url + "/v1/research-sources/records", params=params)
-        if response.status_code != 200 or len(response.content) > MAX_RESPONSE:
-            raise ProviderUnavailable(f"Core research sources returned {response.status_code}")
-        items = response.json().get("items") or []
+    def _get_json(self, path: str, params: list[tuple[str, Any]] | None = None) -> dict[str, Any]:
+        """A08: missing (404), throttled (429 + Retry-After) and unavailable are distinct; the body is read in chunks
+        and refused once it passes MAX_RESPONSE (a declared Content-Length over the cap is refused unread)."""
+        with self.client.stream("GET", self.base_url + path, params=params) as response:
+            if response.status_code == 404:
+                raise NotFound(path)
+            if response.status_code == 429:
+                raise ProviderThrottled("Core research sources are throttled", _retry_after(response.headers.get("retry-after")))
+            if response.status_code != 200:
+                raise ProviderUnavailable(f"Core research sources returned {response.status_code}")
+            declared = response.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > MAX_RESPONSE:
+                raise ProviderUnavailable("Core research sources response is too large")
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_RESPONSE:
+                    raise ProviderUnavailable("Core research sources response is too large")
+        return json.loads(bytes(body))
+
+    def search(self, q: str, *, limit: int, record_class: str | None = None,
+               record_classes: list[str] | None = None) -> list[dict[str, Any]]:
+        """A07: the class filter is sent to Core, which applies it before pagination (repeatable record_class)."""
+        classes = [c for c in (record_classes or ([record_class] if record_class else [])) if c in LEGAL_CLASSES]
+        params: list[tuple[str, Any]] = [("q", q), ("limit", limit)] + [("record_class", c) for c in classes]
+        try:
+            items = self._get_json("/v1/research-sources/records", params).get("items") or []
+        except NotFound as exc:
+            raise ProviderUnavailable("Core research sources are not enabled") from exc
         out = []
         for item in items:
             try:
-                out.append(servable_core_record(item))
+                record = servable_core_record(item)
             except (ValueError, KeyError, TypeError):
                 continue  # a non-conforming or non-redistributable record is dropped, never repaired
+            if not classes or record["record_class"] in classes:
+                out.append(record)
         return out
-
 
     def get(self, record_id: str) -> dict[str, Any]:
         if not re.fullmatch(r"rsr:[0-9a-f]{40}", record_id):
             raise NotFound(record_id)
-        response = self.client.get(self.base_url + "/v1/research-sources/records/" + record_id)
-        if response.status_code == 404:
-            raise NotFound(record_id)
-        if response.status_code != 200 or len(response.content) > MAX_RESPONSE:
-            raise ProviderUnavailable(f"Core research sources returned {response.status_code}")
+        payload = self._get_json("/v1/research-sources/records/" + record_id)
         try:
-            item = servable_core_record(response.json().get("item") or {})
+            item = servable_core_record(payload.get("item") or {})
         except (ValueError, KeyError, TypeError) as exc:
             raise NotFound(record_id) from exc
         if item["record_id"] != record_id:
@@ -722,12 +761,15 @@ def unified_discover(q: str, *, books: OpenLibraryProvider | None, core: CoreRec
         else:
             try:
                 items = []
-                for record in core.search(q, limit=limit * 2):
+                for record in core.search(q, limit=limit, record_classes=want_legal if classes else None):
                     if record["record_class"] in want_legal and record["record_id"] not in seen:
                         seen.add(record["record_id"])
                         items.append(record)
                 sections.append({"source": "core:research-sources", "status": "ok", "items": items[:limit],
                                  "note": "Persisted legal and official records; no live court or GovInfo request was made."})
+            except ProviderThrottled as exc:
+                sections.append({"source": "core:research-sources", "status": "throttled", "retry_after": exc.retry_after,
+                                 "message": str(exc)[:200], "items": []})
             except (ProviderUnavailable, httpx.HTTPError, ValueError) as exc:
                 sections.append({"source": "core:research-sources", "status": "unavailable", "message": str(exc)[:200], "items": []})
     return {"schema": "sc-library-external-discovery/1.0", "record_contract": RECORD_CONTRACT,
@@ -878,8 +920,12 @@ def build_router(config: dict[str, Any] | None = None, *, ol_transport: httpx.Ba
             return JSONResponse({"record_contract": RECORD_CONTRACT, "item": core.get(record_id)}, headers=headers)
         except NotFound as exc:
             raise HTTPException(status_code=404, detail="Not found") from exc
+        except ProviderThrottled as exc:
+            raise HTTPException(status_code=429, detail="Core research sources are throttled; retry later",
+                                headers={"Retry-After": str(exc.retry_after)}) from exc
         except (ProviderUnavailable, httpx.HTTPError, ValueError) as exc:
-            raise HTTPException(status_code=503, detail="Core research sources unavailable") from exc
+            raise HTTPException(status_code=503, detail="Core research sources unavailable",
+                                headers={"Retry-After": "60"}) from exc
 
     @router.get("/discover")
     def discover(q: str = Query(..., min_length=2, max_length=300), classes: str = Query(default="", max_length=300),
