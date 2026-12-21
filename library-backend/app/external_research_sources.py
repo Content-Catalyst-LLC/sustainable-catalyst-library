@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import os
@@ -40,6 +41,8 @@ OL_HOST = "openlibrary.org"
 COVERS_HOST = "covers.openlibrary.org"
 MAX_RESPONSE = 2_000_000
 MAX_COVER = 400_000
+MAX_RETRY_AFTER = 86_400.0   # honour a provider pause of up to a day
+MIN_429_PAUSE = 60.0         # a 429 without a usable Retry-After still pauses the provider
 OLID = re.compile(r"^OL[1-9]\d{0,9}[WMA]$")
 SEARCH_FIELDS = ("key,title,subtitle,author_name,author_key,first_publish_year,edition_count,subject,isbn,"
                  "publisher,language,cover_i,ebook_access,has_fulltext,public_scan_b,ia")
@@ -225,6 +228,9 @@ class ProviderGate:
             self._next = max(now, self._next) + 1.0 / self.rate
         if wait > 0:
             self.sleep(wait)
+            with self._lock:  # A08: a breaker that opened while this request waited stops it before dispatch
+                if self.clock() < self._open_until:
+                    raise ProviderUnavailable("Open Library is paused after errors or a rate limit; try again later")
         self.requests += 1
 
     def success(self) -> None:
@@ -243,6 +249,32 @@ class ProviderGate:
                 "requests_made": self.requests, "rate_per_second": self.rate}
 
 
+def retry_after_seconds(value: str | None, now_epoch: float) -> float:
+    """A08: Retry-After as delay-seconds or an HTTP-date (RFC 9110 10.2.3), bounded to [0, MAX_RETRY_AFTER].
+    Anything unparseable gives 0 (the caller still applies its own minimum pause)."""
+    value = (value or "").strip()
+    if not value:
+        return 0.0
+    if value.isdigit():
+        seconds = float(value)
+    else:
+        try:
+            when = parsedate_to_datetime(value)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return 0.0
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        seconds = when.timestamp() - now_epoch
+    return min(max(seconds, 0.0), MAX_RETRY_AFTER)
+
+
+class _Fetched:
+    __slots__ = ("status_code", "headers", "content")
+
+    def __init__(self, status_code: int, headers: httpx.Headers, content: bytes) -> None:
+        self.status_code, self.headers, self.content = status_code, headers, content
+
+
 class OpenLibraryClient:
     def __init__(self, *, contact: str = "", transport: httpx.BaseTransport | None = None, gate: ProviderGate | None = None,
                  cache: TTLCache | None = None, timeout: float = 8.0, wall_clock: Callable[[], float] = time.time) -> None:
@@ -253,6 +285,23 @@ class OpenLibraryClient:
         self.gate = gate or ProviderGate()
         self.cache = cache or TTLCache()
         self.wall = wall_clock
+
+    def _send(self, url: str, cap: int) -> _Fetched:
+        """A08: stream the body and stop at ``cap`` (declared Content-Length first, then the bytes actually read),
+        so an oversized response is never buffered whole. Non-200 bodies are not read."""
+        with self.client.stream("GET", url) as response:
+            if response.status_code != 200:
+                return _Fetched(response.status_code, response.headers, b"")
+            declared = response.headers.get("content-length", "").strip()
+            if declared.isdigit() and int(declared) > cap:
+                raise ProviderUnavailable("Open Library response exceeded the size limit")
+            chunks, size = [], 0
+            for chunk in response.iter_bytes():
+                size += len(chunk)
+                if size > cap:
+                    raise ProviderUnavailable("Open Library response exceeded the size limit")
+                chunks.append(chunk)
+            return _Fetched(response.status_code, response.headers, b"".join(chunks))
 
     def _get(self, path: str, params: dict[str, Any] | None, *, ttl: float, stale: float = 7 * 86400,
              host: str = OL_HOST, binary: bool = False, redirects: int = 2) -> tuple[Any, dict[str, Any]]:
@@ -273,9 +322,10 @@ class OpenLibraryClient:
         hit = self.cache.get(key, now)
         if hit:
             return served(hit[0], "fresh")
+        cap = MAX_COVER if binary else MAX_RESPONSE
         try:
             self.gate.acquire()
-            response = self.client.get(url)
+            response = self._send(url, cap)
             hops = 0
             while response.status_code in (301, 302, 303, 307, 308) and hops < redirects:
                 target = httpx.URL(url).join(response.headers.get("location", ""))
@@ -284,21 +334,19 @@ class OpenLibraryClient:
                 hops += 1
                 self.gate.acquire()
                 url = str(target)
-                response = self.client.get(url)
+                response = self._send(url, cap)
             if response.status_code == 404:
                 self.gate.success()
                 raise NotFound(url)
             if response.status_code == 429 or response.status_code >= 500:
-                retry = response.headers.get("retry-after", "")
-                self.gate.failure(float(retry) if retry.isdigit() else 0.0)
+                retry = retry_after_seconds(response.headers.get("retry-after"), self.wall())
+                self.gate.failure(max(retry, MIN_429_PAUSE) if response.status_code == 429 else retry)
                 raise ProviderUnavailable(f"Open Library returned {response.status_code}")
             if response.status_code != 200:
                 self.gate.failure()
                 raise ProviderUnavailable(f"Open Library returned {response.status_code}")
             body = response.content
-            if len(body) > (MAX_COVER if binary else MAX_RESPONSE):
-                raise ProviderUnavailable("Open Library response exceeded the size limit")
-            value = (body, response.headers.get("content-type", "")) if binary else response.json()
+            value = (body, response.headers.get("content-type", "")) if binary else json.loads(body)
             self.gate.success()
         except (NotFound, ProviderUnavailable) as exc:
             if isinstance(exc, ProviderUnavailable):
@@ -657,7 +705,7 @@ def settings_from_env() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Routes (mounted under /api/library/v1/external; every route 404s unless its flag is on; never indexable)
+# Routes (mounted under /api/library/v1/external; every route 404s unless its flag is on, /discover answers when books or discovery is on; never indexable)
 
 class ClientLimiter:
     """Per-client sliding window (requests per minute); 0 disables. Process-local, bounded memory."""
@@ -782,7 +830,7 @@ def build_router(config: dict[str, Any] | None = None, *, ol_transport: httpx.Ba
     @router.get("/discover")
     def discover(q: str = Query(..., min_length=2, max_length=300), classes: str = Query(default="", max_length=300),
                  limit: int = Query(default=10, ge=1, le=20)):
-        if not cfg.get("discovery"):
+        if books is None and not cfg.get("discovery"):  # Codex High: books-only releases answer with the books section
             raise HTTPException(status_code=404, detail="Not found")
         wanted = [c for c in (x.strip() for x in classes.split(",")) if c in RECORD_CLASSES]
         return JSONResponse(unified_discover(q, books=books, core=core, classes=wanted, limit=limit, core_status=core_status),
