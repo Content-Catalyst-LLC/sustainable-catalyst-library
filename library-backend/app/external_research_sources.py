@@ -84,6 +84,7 @@ def _retry_after(header: str | None) -> int:
 
 
 MALFORMED = "Open Library returned a malformed response"
+CORE_MALFORMED = "Core research sources returned a malformed response"
 _SHAPE_ERRORS = (TypeError, AttributeError, KeyError, IndexError, ValueError)
 
 
@@ -701,34 +702,54 @@ class CoreRecordsClient:
                 body.extend(chunk)
                 if len(body) > MAX_RESPONSE:
                     raise ProviderUnavailable("Core research sources response is too large")
-        return json.loads(bytes(body))
+        try:
+            payload = json.loads(bytes(body))
+        except ValueError as exc:
+            raise ProviderUnavailable(CORE_MALFORMED) from exc
+        if not isinstance(payload, dict):  # A08 (r2): the envelope is validated here, never trusted downstream
+            raise ProviderUnavailable(CORE_MALFORMED)
+        return payload
 
-    def search(self, q: str, *, limit: int, record_class: str | None = None,
-               record_classes: list[str] | None = None) -> list[dict[str, Any]]:
-        """A07: the class filter is sent to Core, which applies it before pagination (repeatable record_class)."""
-        classes = [c for c in (record_classes or ([record_class] if record_class else [])) if c in LEGAL_CLASSES]
+    def search_page(self, q: str, *, limit: int, record_classes: list[str] | None = None) -> dict[str, Any]:
+        """A07: the class filter is sent to Core, which applies it before pagination (repeatable record_class).
+        A07 (r2): Core's ``scan_truncated`` is kept, so an incomplete answer is never presented as complete.
+        A08 (r2): an envelope that is not {"items": [...], "scan_truncated": bool, ...} is unavailable."""
+        classes = [c for c in (record_classes or []) if c in LEGAL_CLASSES]
         params: list[tuple[str, Any]] = [("q", q), ("limit", limit)] + [("record_class", c) for c in classes]
         try:
-            items = self._get_json("/v1/research-sources/records", params).get("items") or []
+            payload = self._get_json("/v1/research-sources/records", params)
         except NotFound as exc:
             raise ProviderUnavailable("Core research sources are not enabled") from exc
+        items = payload.get("items", [])
+        truncated = payload.get("scan_truncated", False)
+        total = payload.get("total")
+        if not isinstance(items, list) or not isinstance(truncated, bool) or (
+                total is not None and (isinstance(total, bool) or not isinstance(total, int))):
+            raise ProviderUnavailable(CORE_MALFORMED)
         out = []
         for item in items:
             try:
                 record = servable_core_record(item)
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, AttributeError):
                 continue  # a non-conforming or non-redistributable record is dropped, never repaired
             if not classes or record["record_class"] in classes:
                 out.append(record)
-        return out
+        return {"items": out, "scan_truncated": truncated, "total": total}
+
+    def search(self, q: str, *, limit: int, record_class: str | None = None,
+               record_classes: list[str] | None = None) -> list[dict[str, Any]]:
+        return self.search_page(q, limit=limit, record_classes=record_classes or ([record_class] if record_class else None))["items"]
 
     def get(self, record_id: str) -> dict[str, Any]:
         if not re.fullmatch(r"rsr:[0-9a-f]{40}", record_id):
             raise NotFound(record_id)
         payload = self._get_json("/v1/research-sources/records/" + record_id)
+        raw = payload.get("item")
+        if not isinstance(raw, dict):  # A08 (r2): a 200 without an object item is a malformed envelope, not "missing"
+            raise ProviderUnavailable(CORE_MALFORMED)
         try:
-            item = servable_core_record(payload.get("item") or {})
-        except (ValueError, KeyError, TypeError) as exc:
+            item = servable_core_record(raw)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise NotFound(record_id) from exc
         if item["record_id"] != record_id:
             raise ProviderUnavailable("Core returned a different record")
@@ -761,17 +782,27 @@ def unified_discover(q: str, *, books: OpenLibraryProvider | None, core: CoreRec
         else:
             try:
                 items = []
-                for record in core.search(q, limit=limit, record_classes=want_legal if classes else None):
+                page = core.search_page(q, limit=limit, record_classes=want_legal if classes else None)
+                for record in page["items"]:
                     if record["record_class"] in want_legal and record["record_id"] not in seen:
                         seen.add(record["record_id"])
                         items.append(record)
-                sections.append({"source": "core:research-sources", "status": "ok", "items": items[:limit],
-                                 "note": "Persisted legal and official records; no live court or GovInfo request was made."})
+                section = {"source": "core:research-sources", "status": "ok", "items": items[:limit],
+                           "note": "Persisted legal and official records; no live court or GovInfo request was made."}
+                if page["scan_truncated"]:  # A07 (r2): never present a partial scan as a complete answer
+                    section.update(status="incomplete", scan_truncated=True, complete=False,
+                                   message="Core examined only part of the stored records; more matching records may "
+                                           "exist. Refine the query or the record classes.")
+                if page["total"] is not None:
+                    section.update(total=page["total"], total_is_lower_bound=page["scan_truncated"])
+                sections.append(section)
             except ProviderThrottled as exc:
                 sections.append({"source": "core:research-sources", "status": "throttled", "retry_after": exc.retry_after,
                                  "message": str(exc)[:200], "items": []})
-            except (ProviderUnavailable, httpx.HTTPError, ValueError) as exc:
-                sections.append({"source": "core:research-sources", "status": "unavailable", "message": str(exc)[:200], "items": []})
+            except (ProviderUnavailable, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError) as exc:
+                sections.append({"source": "core:research-sources", "status": "unavailable",
+                                 "message": (str(exc) if isinstance(exc, (ProviderUnavailable, httpx.HTTPError)) else CORE_MALFORMED)[:200],
+                                 "items": []})
     return {"schema": "sc-library-external-discovery/1.0", "record_contract": RECORD_CONTRACT,
             "record_contract_revision": RECORD_CONTRACT_REVISION, "query": q,
             "classes": classes, "sections": sections}
@@ -923,7 +954,7 @@ def build_router(config: dict[str, Any] | None = None, *, ol_transport: httpx.Ba
         except ProviderThrottled as exc:
             raise HTTPException(status_code=429, detail="Core research sources are throttled; retry later",
                                 headers={"Retry-After": str(exc.retry_after)}) from exc
-        except (ProviderUnavailable, httpx.HTTPError, ValueError) as exc:
+        except (ProviderUnavailable, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError) as exc:
             raise HTTPException(status_code=503, detail="Core research sources unavailable",
                                 headers={"Retry-After": "60"}) from exc
 
