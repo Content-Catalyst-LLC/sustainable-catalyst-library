@@ -64,6 +64,28 @@ class NotFound(LookupError):
     pass
 
 
+MALFORMED = "Open Library returned a malformed response"
+_SHAPE_ERRORS = (TypeError, AttributeError, KeyError, IndexError, ValueError)
+
+
+class _MalformedIsUnavailable:
+    """A08 (r3): a provider body that is valid JSON but not the documented shape (non-object root, ``docs`` not a list,
+    non-numeric counts...) is a provider failure, reported as unavailable (503 / section status), never a 500 or a 400.
+    Use only around parsing that happens AFTER the caller's own input was validated."""
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, kind, exc, tb) -> bool:
+        if kind is not None and issubclass(kind, _SHAPE_ERRORS) and not issubclass(kind, (NotFound, ProviderUnavailable)):
+            raise ProviderUnavailable(MALFORMED) from exc
+        return False
+
+
+def _malformed() -> _MalformedIsUnavailable:
+    return _MalformedIsUnavailable()
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Contract helpers (Core parity)
 
@@ -347,6 +369,9 @@ class OpenLibraryClient:
                 raise ProviderUnavailable(f"Open Library returned {response.status_code}")
             body = response.content
             value = (body, response.headers.get("content-type", "")) if binary else json.loads(body)
+            if not binary and not isinstance(value, dict):  # A08 (r3): every Open Library JSON API answers an object
+                self.gate.failure()
+                raise ProviderUnavailable(MALFORMED)
             self.gate.success()
         except (NotFound, ProviderUnavailable) as exc:
             if isinstance(exc, ProviderUnavailable):
@@ -427,46 +452,68 @@ class OpenLibraryProvider:
         params = {**self.build_query(q, field), "fields": SEARCH_FIELDS, "limit": max(1, min(limit, 20)),
                   "page": max(1, min(page, 50))}
         data, meta = self.client._get("/search.json", params, ttl=12 * 3600)
+        with _malformed():
+            return self._search_result(q, field, params, data, meta)
+
+    def _search_result(self, q: str, field: str, params: dict[str, Any], data: dict[str, Any],
+                       meta: dict[str, Any]) -> dict[str, Any]:
         retrieved = meta["retrieved_at"]
         records = []
-        for doc in data.get("docs") or []:
+        docs = data.get("docs") or []
+        if not isinstance(docs, list):
+            raise ProviderUnavailable(MALFORMED)
+        for doc in docs:
             if not isinstance(doc, dict):
                 continue
-            work = _olid(doc.get("key"))
-            title = _text(doc.get("title"), 1500)
-            if not work or not title:
-                continue
-            subtitle = _text(doc.get("subtitle"), 500)
-            authors = _texts(doc.get("author_name"), 30)
-            author_keys = [x for x in (doc.get("author_key") or []) if isinstance(x, str)]
-            records.append(self._record(
-                "bibliographic-work", {"openlibrary_work": work},
-                title=title + (f": {subtitle}" if subtitle else ""),
-                contributors=[{"role": "author", "literal": a, "identifiers": {"openlibrary_author": author_keys[i]} if i < len(author_keys) and _olid(author_keys[i]) else {}}
-                              for i, a in enumerate(authors)],
-                issued=_year_text(doc.get("first_publish_year")),
-                subjects=_texts(doc.get("subject"), 25),
-                metadata={"edition_count": int(doc.get("edition_count") or 0), "first_publish_year": doc.get("first_publish_year"),
-                          "languages": _texts(doc.get("language"), 10, 10), "record_url": f"https://openlibrary.org/works/{work}",
-                          "publishers_sample": _texts(doc.get("publisher"), 5), "cover": self._cover(doc.get("cover_i")),
-                          "citation_note": "Cite a specific edition: choose one from this work's editions.",
-                          "best_edition_ebook_access": _text(doc.get("ebook_access"), 40) or None},
-                access=_work_access(doc, retrieved),
-                provenance=self._prov(meta),
-                relationships=[{"relation": "authored-by", "target_class": "person", "target_identifier": k}
-                               for k in author_keys[:30] if _olid(k)],
-            ))
+            try:
+                record = self._search_record(doc, meta, retrieved)
+            except _SHAPE_ERRORS:
+                continue  # one malformed doc is dropped, never repaired; the rest of the page still serves
+            if record is not None:
+                records.append(record)
         return {"provider": self.provider_id, "query": q, "field": field, "page": params["page"],
                 "total": int(data.get("numFound") or data.get("num_found") or 0), "items": records, "cache": meta["cache"],
                 "cache_age_seconds": meta["cache_age_seconds"],
                 **({"live_error": meta["live_error"]} if meta.get("live_error") else {})}
+
+    def _search_record(self, doc: dict[str, Any], meta: dict[str, Any], retrieved: str) -> dict[str, Any] | None:
+        work = _olid(doc.get("key"))
+        title = _text(doc.get("title"), 1500)
+        if not work or not title:
+            return None
+        subtitle = _text(doc.get("subtitle"), 500)
+        authors = _texts(doc.get("author_name"), 30)
+        author_keys = [x for x in (doc.get("author_key") or []) if isinstance(x, str)]
+        return self._record(
+            "bibliographic-work", {"openlibrary_work": work},
+            title=title + (f": {subtitle}" if subtitle else ""),
+            contributors=[{"role": "author", "literal": a, "identifiers": {"openlibrary_author": author_keys[i]} if i < len(author_keys) and _olid(author_keys[i]) else {}}
+                          for i, a in enumerate(authors)],
+            issued=_year_text(doc.get("first_publish_year")),
+            subjects=_texts(doc.get("subject"), 25),
+            metadata={"edition_count": int(doc.get("edition_count") or 0), "first_publish_year": doc.get("first_publish_year"),
+                      "languages": _texts(doc.get("language"), 10, 10), "record_url": f"https://openlibrary.org/works/{work}",
+                      "publishers_sample": _texts(doc.get("publisher"), 5), "cover": self._cover(doc.get("cover_i")),
+                      "citation_note": "Cite a specific edition: choose one from this work's editions.",
+                      "best_edition_ebook_access": _text(doc.get("ebook_access"), 40) or None},
+            access=_work_access(doc, retrieved),
+            provenance=self._prov(meta),
+            relationships=[{"relation": "authored-by", "target_class": "person", "target_identifier": k}
+                           for k in author_keys[:30] if _olid(k)],
+        )
 
     def work(self, olid: str) -> dict[str, Any]:
         if not OLID.fullmatch(olid) or not olid.endswith("W"):
             raise ValueError("Not an Open Library work id")
         data, meta = self.client._get(f"/works/{olid}.json", None, ttl=7 * 86400)
         names, names_meta = self.client._get("/search.json", {"q": f"key:/works/{olid}", "fields": "author_name,author_key,edition_count,ebook_access,ia,first_publish_year", "limit": 1}, ttl=7 * 86400)
-        doc = (names.get("docs") or [{}])[0] if isinstance(names, dict) else {}
+        with _malformed():
+            return self._work_record(olid, data, meta, names, names_meta)
+
+    def _work_record(self, olid: str, data: dict[str, Any], meta: dict[str, Any], names: dict[str, Any],
+                     names_meta: dict[str, Any]) -> dict[str, Any]:
+        docs = names.get("docs") if isinstance(names, dict) else None  # a malformed supporting search supplies nothing
+        doc = docs[0] if isinstance(docs, list) and docs and isinstance(docs[0], dict) else {}
         description = _text(data.get("description"), 4000)
         return self._record(
             "bibliographic-work", {"openlibrary_work": olid}, title=_text(data.get("title"), 1500) or olid,
@@ -525,13 +572,18 @@ class OpenLibraryProvider:
         authors = _texts((work_doc or {}).get("author_name"), 30)
         supporting = self._supporting(work_meta, "author-names") if authors else []
         items = []
-        for row in data.get("entries") or []:
-            if isinstance(row, dict):
-                try:
-                    items.append(self._edition_record(row, meta, retrieved, None, authors, supporting))
-                except (NotFound, ValueError):
-                    continue
-        return {"provider": self.provider_id, "work": work_olid, "total": int(data.get("size") or len(items)),
+        with _malformed():
+            entries = data.get("entries") or []
+            if not isinstance(entries, list):
+                raise ProviderUnavailable(MALFORMED)
+            for row in entries:
+                if isinstance(row, dict):
+                    try:
+                        items.append(self._edition_record(row, meta, retrieved, None, authors, supporting))
+                    except (NotFound, *_SHAPE_ERRORS):
+                        continue  # a malformed edition row is dropped, never repaired
+            total = int(data.get("size") or len(items))
+        return {"provider": self.provider_id, "work": work_olid, "total": total,
                 "items": items, "cache": meta["cache"], "cache_age_seconds": meta["cache_age_seconds"]}
 
     def _lookup(self, query: str, fields: str = "author_name,author_key,ebook_access,ia") -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -542,7 +594,7 @@ class OpenLibraryProvider:
         except (ProviderUnavailable, NotFound):
             return None, None
         docs = data.get("docs") or []
-        return (docs[0], meta) if docs and isinstance(docs[0], dict) else (None, meta)
+        return (docs[0], meta) if isinstance(docs, list) and docs and isinstance(docs[0], dict) else (None, meta)
 
     def _single_edition(self, data: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         retrieved = meta["retrieved_at"]
@@ -572,14 +624,16 @@ class OpenLibraryProvider:
         if not OLID.fullmatch(olid) or not olid.endswith("M"):
             raise ValueError("Not an Open Library edition id")
         data, meta = self.client._get(f"/books/{olid}.json", None, ttl=7 * 86400)
-        return self._single_edition(data, meta)
+        with _malformed():
+            return self._single_edition(data, meta)
 
     def by_isbn(self, isbn: str) -> dict[str, Any]:
         normalized = isbn13(isbn)
         if not normalized:
             raise ValueError("Not a valid ISBN-10 or ISBN-13")
         data, meta = self.client._get(f"/isbn/{normalized}.json", None, ttl=7 * 86400)
-        return self._single_edition(data, meta)
+        with _malformed():
+            return self._single_edition(data, meta)
 
     def cover(self, cover_id: int, size: str) -> tuple[bytes, str]:
         if not self.covers_enabled:
