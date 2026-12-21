@@ -858,6 +858,22 @@ if settings.allowed_origins:
         max_age=600,
     )
 
+# SC-RESEARCH-SOURCES-01: Open Library executor + unified external discovery (every route 404s unless flagged on).
+from .external_research_sources import build_router as _build_external_sources_router  # noqa: E402
+
+app.include_router(_build_external_sources_router())
+
+
+@app.middleware("http")
+async def _external_sources_response_headers(request: Request, call_next):
+    # A09: every external-sources response is non-indexable; error responses (404/422/429/503) are never cached.
+    response = await call_next(request)
+    if request.url.path.startswith("/api/library/v1/external"):
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        if response.status_code >= 400:
+            response.headers["Cache-Control"] = "no-store"
+    return response
+
 
 @app.middleware("http")
 async def request_context(request: Request, call_next):
