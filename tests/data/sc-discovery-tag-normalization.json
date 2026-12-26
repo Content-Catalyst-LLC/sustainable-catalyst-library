@@ -1,0 +1,101 @@
+{
+ "schema": "sc-discovery-tag-normalization-vectors/1.0",
+ "cases": [
+  {
+   "input": "Phosphorus",
+   "expected": "phosphorus"
+  },
+  {
+   "input": "phosphorus",
+   "expected": "phosphorus"
+  },
+  {
+   "input": "Nutrient Cycles",
+   "expected": "nutrient cycle"
+  },
+  {
+   "input": "nutrient cycle",
+   "expected": "nutrient cycle"
+  },
+  {
+   "input": "Risk &amp; Resilience",
+   "expected": "risk resilience"
+  },
+  {
+   "input": "Risk & Resilience",
+   "expected": "risk resilience"
+  },
+  {
+   "input": "Studies",
+   "expected": "study"
+  },
+  {
+   "input": "Analysis",
+   "expected": "analysis"
+  },
+  {
+   "input": "Physics",
+   "expected": "physics"
+  },
+  {
+   "input": "Gases",
+   "expected": "gase"
+  },
+  {
+   "input": "Bus",
+   "expected": "bus"
+  },
+  {
+   "input": "Class",
+   "expected": "class"
+  },
+  {
+   "input": "Ecosystems",
+   "expected": "ecosystem"
+  },
+  {
+   "input": "soil pH",
+   "expected": "soil ph"
+  },
+  {
+   "input": "  Soil   Organic Carbon  ",
+   "expected": "soil organic carbon"
+  },
+  {
+   "input": "Goal 11",
+   "expected": "goal 11"
+  },
+  {
+   "input": "AI/ML",
+   "expected": "ai ml"
+  },
+  {
+   "input": "Data-Driven Policy",
+   "expected": "data driven policy"
+  },
+  {
+   "input": "Countries",
+   "expected": "country"
+  },
+  {
+   "input": "Thesis",
+   "expected": "thesis"
+  },
+  {
+   "input": "Status",
+   "expected": "status"
+  },
+  {
+   "input": "Statistics",
+   "expected": "statistics"
+  },
+  {
+   "input": "Women's Rights",
+   "expected": "women s right"
+  },
+  {
+   "input": "\u00c9conomie",
+   "expected": "conomie"
+  }
+ ]
+}

@@ -1901,6 +1901,35 @@ final class SC_Library_Python_Backend {
         return $chunks;
     }
 
+    /**
+     * Record metadata. SC-DISCOVERY-01 adds WordPress-authoritative publication facts that the
+     * recommendation capability uses: the category path (field = top-level category, series =
+     * assigned category), password protection and Rank Math noindex. Additive; no new taxonomy.
+     */
+    private static function packet_metadata(WP_Post $post): array {
+        $metadata = [
+            'wordpress_post_type' => $post->post_type,
+            'wordpress_status' => $post->post_status,
+            'wordpress_password_protected' => '' !== (string) $post->post_password,
+        ];
+        $robots = get_post_meta((int) $post->ID, 'rank_math_robots', true);
+        $metadata['wordpress_noindex'] = is_array($robots) && in_array('noindex', $robots, true);
+        if ('post' === $post->post_type && class_exists('SC_Library_Publication_Recommendations', false)) {
+            $taxonomy = SC_Library_Publication_Recommendations::taxonomy((int) $post->ID);
+            if ('' !== $taxonomy['series']) {
+                $metadata['publication_taxonomy'] = [
+                    'schema' => 'sc-library-publication-taxonomy/1.0',
+                    'field' => $taxonomy['field'],
+                    'field_slug' => $taxonomy['field_slug'],
+                    'series' => $taxonomy['series'],
+                    'series_slug' => $taxonomy['series_slug'],
+                    'path' => $taxonomy['path'],
+                ];
+            }
+        }
+        return $metadata;
+    }
+
     private static function packet(WP_Post $post, bool $compact = false): array {
         $body = trim(wp_strip_all_tags(strip_shortcodes((string) $post->post_content), true));
         $excerpt = trim(wp_strip_all_tags((string) $post->post_excerpt, true));
@@ -1922,10 +1951,7 @@ final class SC_Library_Python_Backend {
             'topics' => self::term_names((int) $post->ID, 'category'),
             'tags' => self::term_names((int) $post->ID, 'post_tag'),
             'identifiers' => ['wordpress_post_id' => (string) $post->ID],
-            'metadata' => [
-                'wordpress_post_type' => $post->post_type,
-                'wordpress_status' => $post->post_status,
-            ],
+            'metadata' => self::packet_metadata($post),
             'chunks' => $compact ? [] : self::chunks($body),
         ];
     }
