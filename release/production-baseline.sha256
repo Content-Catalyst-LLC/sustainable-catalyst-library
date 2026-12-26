@@ -556,7 +556,7 @@ a5f91166621dc733af691a4eb2179b9382decc0f89c53e4c72dbb72536f50075  ./includes/cla
 ebee517fc6dbe681bfee0f7db49f6eb24b2bcb00d6de4be1d64892eff8a96f9f  ./includes/class-sc-library-global-research-federation.php
 e456a5cace4e61001f1c452e133fc79d125bd40d48266de8046f0927dee9a0b5  ./includes/class-sc-library-global-source-federation-registry.php
 e4a8e373c032c45e64f4d18bbc2fbb7af4aa79591313b761510f54df3f84f747  ./includes/class-sc-library-hardening.php
-926544dbc3ef4e336346d116bd60fb10ea46e997917e13bbd9ed0bdb878374f1  ./includes/class-sc-library-home-publication-landscape.php
+3ba5ce6f27c3df5fe91f3888273a6500290a64d6a9f258a143ff5abb72b015cc  ./includes/class-sc-library-home-publication-landscape.php
 01aeedb9ad0325718688937df1a3a7d91a03ec11611fc89bbf962750a5c9974f  ./includes/class-sc-library-homepage-console.php
 6fc660a206a9d512cba20a9659813caef2ab19bd4aea45acbc8533547ec6c60a  ./includes/class-sc-library-homepage-spotlight.php
 a6630498687e5548c97f326a170ff95f9c76b614dcb72fd289b23814a4e97c02  ./includes/class-sc-library-identity-access.php
