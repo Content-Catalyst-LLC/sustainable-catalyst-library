@@ -59,7 +59,6 @@ final class SC_Library_Home_Publication_Landscape {
                 'sc-library-publication-corpus-knowledge-map/1.0' !== ($map['schema'] ?? '') ||
                 'publication-library-manifest' !== ($map['corpus']['selection'] ?? '') ||
                 !is_int($map['corpus']['requested_manifest_count'] ?? null) ||
-                (!$public_source && count($posts) !== $map['corpus']['requested_manifest_count']) ||
                 ($public_source && count($posts) !== ($map['metrics']['publication_count'] ?? null)) ||
                 !is_int($map['metrics']['publication_count'] ?? null) ||
                 !is_int($map['metrics']['topic_count'] ?? null) ||
@@ -70,6 +69,30 @@ final class SC_Library_Home_Publication_Landscape {
                 !is_array($map['knowledge_terrain_4d']['topic_anchors'] ?? null)
             ) {
                 return new WP_REST_Response(['state' => 'unavailable'], 503);
+            }
+            // The index may lag WordPress. Only the native homepage may use a
+            // smaller manifest, after checking every member against public IDs.
+            if (!$public_source && count($posts) !== $map['corpus']['requested_manifest_count']) {
+                $requested = $map['corpus']['requested_manifest_count'];
+                if (!$native || $requested < 1 || $requested > count($posts) ||
+                    $requested !== $map['metrics']['publication_count']) {
+                    return new WP_REST_Response(['state' => 'unavailable'], 503);
+                }
+                $members = [];
+                foreach ($map['nodes'] as $node) {
+                    if ('publication' !== ($node['kind'] ?? '') || empty($node['corpus_member'])) {
+                        continue;
+                    }
+                    $id = $node['id'] ?? null;
+                    if (!is_string($id) || !isset($posts[$id]) || isset($members[$id])) {
+                        return new WP_REST_Response(['state' => 'unavailable'], 503);
+                    }
+                    $members[$id] = $posts[$id];
+                }
+                if (count($members) !== $requested) {
+                    return new WP_REST_Response(['state' => 'unavailable'], 503);
+                }
+                $posts = $members;
             }
             $preview = $native ? self::native_preview($map, $posts) : self::project($map, $posts);
             set_transient($key, $preview, MINUTE_IN_SECONDS);
